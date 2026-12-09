@@ -271,3 +271,158 @@ async fn pengaturan_channel_referensi(pool: MySqlPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(e["pesan"], "Channel Jual langsung tidak bisa dihapus");
 }
+
+#[sqlx::test]
+async fn harga_jual_dan_harga_saran_per_channel(pool: MySqlPool) {
+    let app = siapkan(pool).await;
+    let (_, resep_id) = isi_nastar(&app).await;
+    // GoFood komisi 20%
+    let (_, channel) = kirim(&app, "GET", "/api/channel", None).await;
+    let gofood = channel[1]["id"].as_i64().unwrap();
+    let (status, _) = kirim(
+        &app,
+        "PUT",
+        &format!("/api/channel/{gofood}"),
+        Some(json!({ "nama": "GoFood", "komisi_persen": 20 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    let uri = format!("/api/resep/{resep_id}/harga");
+    let (status, h) = kirim(&app, "GET", &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{h}");
+    assert_eq!(h["hpp_per_porsi"], 18_200);
+    assert_eq!(h["harga_jual"], 30_500);
+    assert_eq!(h["analisis"]["untung_per_porsi"], 12_300);
+    assert_eq!(h["analisis"]["margin_aktual_persen"], 40.33);
+    assert_eq!(h["analisis"]["food_cost_persen"], 59.67);
+    assert_eq!(h["status"], "AMAN");
+    assert_eq!(h["channel"][0]["nama"], "Jual langsung");
+    assert_eq!(h["channel"][0]["harga_saran"], 30_500);
+    assert_eq!(h["channel"][1]["harga_saran"], 45_500);
+    // 45.500 − 18.200 − 9.100 komisi
+    assert_eq!(h["channel"][1]["untung_per_porsi"], 18_200);
+
+    // Pratinjau harga lain tanpa menyimpan
+    let (_, p) = kirim(&app, "GET", &format!("{uri}?harga_jual=25000"), None).await;
+    assert_eq!(p["harga_jual"], 25_000);
+    assert_eq!(p["harga_jual_tersimpan"], 30_500);
+    assert_eq!(p["status"], "TIPIS");
+    let (_, p) = kirim(&app, "GET", &format!("{uri}?harga_jual=15000"), None).await;
+    assert_eq!(p["status"], "RUGI");
+    assert_eq!(p["analisis"]["untung_per_porsi"], -3_200);
+    let (status, e) = kirim(&app, "GET", &format!("{uri}?harga_jual=0"), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(e["pesan"], "Harga jual harus lebih dari 0");
+    let (status, e) = kirim(&app, "GET", &format!("{uri}?harga_jual=abc"), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(e["kode"], "VALIDASI");
+
+    // Margin + komisi ≥ 100% → galat hanya di baris channel itu
+    kirim(
+        &app,
+        "PUT",
+        &format!("/api/channel/{gofood}"),
+        Some(json!({ "nama": "GoFood", "komisi_persen": 60 })),
+    )
+    .await;
+    let (_, h) = kirim(&app, "GET", &uri, None).await;
+    assert_eq!(h["channel"][1]["harga_saran"], Value::Null);
+    assert_eq!(
+        h["channel"][1]["galat"],
+        "Margin + komisi tidak boleh 100% atau lebih"
+    );
+
+    // Simpan harga jual saja
+    let put = format!("/api/resep/{resep_id}/harga-jual");
+    let (status, h) = kirim(&app, "PUT", &put, Some(json!({ "harga_jual": 25000 }))).await;
+    assert_eq!(status, StatusCode::OK, "{h}");
+    assert_eq!(h["harga_jual_tersimpan"], 25_000);
+    let (_, daftar) = kirim(&app, "GET", "/api/resep", None).await;
+    assert_eq!(daftar[0]["status"], "TIPIS");
+    let (_, h) = kirim(&app, "PUT", &put, Some(json!({ "harga_jual": null }))).await;
+    assert_eq!(h["status"], "BELUM_ADA_HARGA");
+    assert_eq!(h["analisis"], Value::Null);
+    let (status, _) = kirim(&app, "PUT", &put, Some(json!({ "harga_jual": -1 }))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = kirim(
+        &app,
+        "PUT",
+        "/api/resep/999999/harga-jual",
+        Some(json!({ "harga_jual": 1000 })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test]
+async fn update_harga_massal_dan_dashboard(pool: MySqlPool) {
+    let app = siapkan(pool).await;
+    let (ids, resep_id) = isi_nastar(&app).await;
+
+    let (status, d) = kirim(&app, "GET", "/api/dashboard", None).await;
+    assert_eq!(status, StatusCode::OK, "{d}");
+    assert_eq!(d["nama_usaha"], "Usaha uji");
+    assert_eq!(d["jumlah_bahan"], 5);
+    assert_eq!(d["jumlah_resep"], 1);
+    assert_eq!(d["jumlah_aman"], 1);
+    assert_eq!(d["jumlah_tipis"], 0);
+    assert_eq!(d["perlu_perhatian"], json!([]));
+    assert_eq!(d["bahan_naik"], json!([]));
+
+    // Tes simulasi 7.8, tapi sungguhan: mentega 80.000 → 100.000, telur tetap
+    let (status, h) = kirim(
+        &app,
+        "POST",
+        "/api/bahan/harga-massal",
+        Some(json!({ "perubahan": [
+            { "bahan_id": ids[1], "harga_beli": 100000 },
+            { "bahan_id": ids[3], "harga_beli": 2000 }
+        ] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{h}");
+    assert_eq!(h["jumlah_diubah"], 1);
+    assert_eq!(h["resep"][0]["resep_id"], resep_id);
+    assert_eq!(h["resep"][0]["hpp_lama"], 18_200);
+    assert_eq!(h["resep"][0]["hpp_baru"], 19_450);
+    assert_eq!(h["resep"][0]["margin_baru"], 36.23);
+    assert_eq!(h["resep"][0]["status_lama"], "AMAN");
+    assert_eq!(h["resep"][0]["status_baru"], "TIPIS");
+
+    let (_, d) = kirim(&app, "GET", "/api/dashboard", None).await;
+    assert_eq!(d["jumlah_tipis"], 1);
+    assert_eq!(d["perlu_perhatian"][0]["nama"], "Nastar");
+    assert_eq!(d["bahan_naik"][0]["nama"], "Mentega");
+    assert_eq!(d["bahan_naik"][0]["harga_lama"], 80_000);
+    assert_eq!(d["bahan_naik"][0]["harga_baru"], 100_000);
+    assert_eq!(d["bahan_naik"][0]["persen_naik"], 25.0);
+    assert_eq!(d["bahan_naik"].as_array().unwrap().len(), 1);
+
+    // Gagal di tengah → tidak ada yang tersimpan
+    let (status, e) = kirim(
+        &app,
+        "POST",
+        "/api/bahan/harga-massal",
+        Some(json!({ "perubahan": [
+            { "bahan_id": ids[0], "harga_beli": 20000 },
+            { "bahan_id": ids[2], "harga_beli": 0 }
+        ] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(e["pesan"], "Harga Gula halus harus lebih dari 0");
+    let (_, b) = kirim(&app, "GET", &format!("/api/bahan/{}", ids[0]), None).await;
+    assert_eq!(b["harga_beli"], 14_000);
+
+    // Tanpa perubahan
+    let (_, h) = kirim(
+        &app,
+        "POST",
+        "/api/bahan/harga-massal",
+        Some(json!({ "perubahan": [] })),
+    )
+    .await;
+    assert_eq!(h["jumlah_diubah"], 0);
+    assert_eq!(h["resep"], json!([]));
+}

@@ -64,6 +64,52 @@ class TakarRepo {
           'resep': input.toJson(),
         }) as Map<String, dynamic>,
       );
+
+  /// Analisis harga jual & harga saran per channel. [hargaJual] = pratinjau, tidak disimpan.
+  Future<HargaResep> hargaResep(int id, {int? hargaJual}) async =>
+      HargaResep.fromJson(
+        await _api.get(
+          hargaJual == null
+              ? '/resep/$id/harga'
+              : '/resep/$id/harga?harga_jual=$hargaJual',
+        ) as Map<String, dynamic>,
+      );
+
+  Future<HargaResep> simpanHargaJual(int id, int? hargaJual) async =>
+      HargaResep.fromJson(
+        await _api.put('/resep/$id/harga-jual', {'harga_jual': hargaJual})
+            as Map<String, dynamic>,
+      );
+
+  Future<Dashboard> dashboard() async =>
+      Dashboard.fromJson(await _api.get('/dashboard') as Map<String, dynamic>);
+
+  /// Simpan banyak harga bahan sekaligus. [perubahan]: id bahan → harga beli baru.
+  Future<HasilHargaMassal> updateHargaMassal(Map<int, int> perubahan) async =>
+      HasilHargaMassal.fromJson(
+        await _api.post('/bahan/harga-massal', {
+          'perubahan': [
+            for (final e in perubahan.entries)
+              {'bahan_id': e.key, 'harga_beli': e.value},
+          ],
+        }) as Map<String, dynamic>,
+      );
+
+  Future<List<Channel>> daftarChannel() async => [
+    for (final c in await _api.get('/channel') as List<dynamic>)
+      Channel.fromJson(c as Map<String, dynamic>),
+  ];
+
+  Future<void> simpanChannel(int? id, String nama, double komisiPersen) async {
+    final data = {'nama': nama, 'komisi_persen': komisiPersen};
+    if (id == null) {
+      await _api.post('/channel', data);
+    } else {
+      await _api.put('/channel/$id', data);
+    }
+  }
+
+  Future<void> hapusChannel(int id) => _api.delete('/channel/$id');
 }
 
 final repoProvider = Provider<TakarRepo>((ref) => TakarRepo(ApiClient()));
@@ -92,10 +138,25 @@ final hppResepProvider = FutureProvider.family<RincianHpp, int>(
   (ref, id) => ref.watch(repoProvider).hppResep(id),
 );
 
-/// Dipanggil setelah bahan/resep berubah: harga bahan memengaruhi HPP semua resep.
+final hargaResepProvider = FutureProvider.family<HargaResep, int>(
+  (ref, id) => ref.watch(repoProvider).hargaResep(id),
+);
+
+final dashboardProvider = FutureProvider<Dashboard>(
+  (ref) => ref.watch(repoProvider).dashboard(),
+);
+
+final daftarChannelProvider = FutureProvider<List<Channel>>(
+  (ref) => ref.watch(repoProvider).daftarChannel(),
+);
+
+/// Dipanggil setelah bahan/resep/pengaturan berubah: harga bahan, margin, dan komisi
+/// memengaruhi HPP & status semua resep.
 void segarkanData(WidgetRef ref) {
   ref.invalidate(daftarBahanProvider);
   ref.invalidate(daftarResepProvider);
   ref.invalidate(resepProvider);
   ref.invalidate(hppResepProvider);
+  ref.invalidate(hargaResepProvider);
+  ref.invalidate(dashboardProvider);
 }

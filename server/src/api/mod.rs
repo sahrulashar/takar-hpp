@@ -3,13 +3,15 @@
 //! Error selalu dikirim sebagai `{"kode": "...", "pesan": "..."}` dengan status HTTP yang sesuai.
 
 pub mod bahan;
+pub mod dashboard;
 pub mod dto;
+pub mod harga;
 pub mod kalkulasi;
 pub mod pengaturan;
 pub mod referensi;
 pub mod resep;
 
-use axum::extract::rejection::{JsonRejection, PathRejection};
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{FromRequest, FromRequestParts};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
@@ -31,6 +33,7 @@ pub type HasilApi<T> = Result<Json<T>, TakarError>;
 pub fn router(state: StateApp) -> Router {
     let api = Router::new()
         .route("/kesehatan", get(referensi::kesehatan))
+        .route("/dashboard", get(dashboard::dashboard))
         .route("/referensi", get(referensi::referensi))
         .route(
             "/pengaturan",
@@ -49,6 +52,7 @@ pub fn router(state: StateApp) -> Router {
             "/bahan/{id}",
             get(bahan::ambil).put(bahan::ubah).delete(bahan::hapus),
         )
+        .route("/bahan/harga-massal", post(bahan::harga_massal))
         .route("/bahan/{id}/riwayat", get(bahan::riwayat))
         .route("/resep", get(resep::daftar).post(resep::tambah))
         .route(
@@ -56,6 +60,8 @@ pub fn router(state: StateApp) -> Router {
             get(resep::ambil).put(resep::ubah).delete(resep::hapus),
         )
         .route("/resep/{id}/hpp", get(kalkulasi::hpp_resep))
+        .route("/resep/{id}/harga", get(harga::harga_resep))
+        .route("/resep/{id}/harga-jual", put(harga::simpan_harga_jual))
         .route("/hitung/hpp-draf", post(kalkulasi::hpp_draf));
 
     Router::new()
@@ -103,5 +109,16 @@ pub struct IdPath<T>(pub T);
 impl From<PathRejection> for TakarError {
     fn from(_: PathRejection) -> Self {
         TakarError::validasi("Alamat tidak valid: id harus berupa angka")
+    }
+}
+
+/// Seperti `Query`, tapi kalau parameternya rusak, error-nya tetap berformat `TakarError`.
+#[derive(FromRequestParts)]
+#[from_request(via(axum::extract::Query), rejection(TakarError))]
+pub struct QueryMasuk<T>(pub T);
+
+impl From<QueryRejection> for TakarError {
+    fn from(_: QueryRejection) -> Self {
+        TakarError::validasi("Parameter alamat tidak valid")
     }
 }

@@ -4,9 +4,13 @@ use axum::extract::State;
 use axum::http::StatusCode;
 use axum::Json;
 
-use crate::api::dto::{BahanDto, InputBahanDto, RiwayatHargaDto};
+use crate::api::dto::{
+    BahanDto, DampakResepDto, HasilHargaMassalDto, InputBahanDto, InputHargaMassalDto,
+    RiwayatHargaDto,
+};
 use crate::api::{HasilApi, IdPath, JsonMasuk, StateApp};
-use crate::db::bahan;
+use crate::db::{bahan, katalog, usaha};
+use crate::domain::simulasi::bandingkan_katalog;
 use crate::error::TakarError;
 
 /// GET /api/bahan
@@ -56,4 +60,37 @@ pub async fn riwayat(
 ) -> HasilApi<Vec<RiwayatHargaDto>> {
     let r = bahan::riwayat(&app.pool, app.usaha_id, id).await?;
     Ok(Json(r.iter().map(RiwayatHargaDto::from).collect()))
+}
+
+/// POST /api/bahan/harga-massal: "Update harga pasar hari ini".
+///
+/// Semua harga disimpan dalam satu transaksi. Hasilnya daftar resep yang HPP-nya berubah,
+/// lengkap dengan status sebelum & sesudah.
+pub async fn harga_massal(
+    State(app): State<StateApp>,
+    JsonMasuk(dto): JsonMasuk<InputHargaMassalDto>,
+) -> HasilApi<HasilHargaMassalDto> {
+    let target = usaha::ambil_pengaturan(&app.pool, app.usaha_id)
+        .await?
+        .target_margin_persen;
+    let perubahan: Vec<(i64, i64)> = dto
+        .perubahan
+        .iter()
+        .map(|p| (p.bahan_id, p.harga_beli))
+        .collect();
+
+    let mut tx = app.pool.begin().await?;
+    let lama = katalog::muat_di(&mut tx, app.usaha_id).await?;
+    let jumlah_diubah = bahan::ubah_harga_massal(&mut tx, app.usaha_id, &perubahan).await?;
+    let baru = katalog::muat_di(&mut tx, app.usaha_id).await?;
+    tx.commit().await?;
+
+    let resep = bandingkan_katalog(&lama, &baru, target)?
+        .iter()
+        .map(DampakResepDto::try_from)
+        .collect::<Result<_, _>>()?;
+    Ok(Json(HasilHargaMassalDto {
+        jumlah_diubah,
+        resep,
+    }))
 }

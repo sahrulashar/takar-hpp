@@ -34,7 +34,17 @@ class _BahanPageState extends ConsumerState<BahanPage> {
     final bahan = ref.watch(daftarBahanProvider);
     final kategori = ref.watch(referensiProvider).value?.kategoriBahan ?? [];
     return Scaffold(
-      appBar: AppBar(title: const Text('Bahan')),
+      appBar: AppBar(
+        title: const Text('Bahan'),
+        actions: [
+          if (bahan.value?.isNotEmpty ?? false)
+            TextButton.icon(
+              onPressed: () => context.push('/bahan/harga-pasar'),
+              icon: const Icon(Icons.price_change_outlined),
+              label: const Text('Update harga'),
+            ),
+        ],
+      ),
       floatingActionButton: FloatingActionButton.extended(
         onPressed: () => context.push('/bahan/baru'),
         icon: const Icon(Icons.add),

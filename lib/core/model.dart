@@ -452,3 +452,255 @@ class RincianHpp {
   final int hppPerPorsi;
   final List<KomponenBiaya> komponen;
 }
+
+// ---------- Fase 4: harga jual, channel, dashboard, update harga ----------
+
+class Channel {
+  const Channel({
+    required this.id,
+    required this.nama,
+    required this.komisiPersen,
+    required this.bawaan,
+  });
+
+  factory Channel.fromJson(Map<String, dynamic> j) => Channel(
+    id: j['id'] as int,
+    nama: j['nama'] as String,
+    komisiPersen: (j['komisi_persen'] as num).toDouble(),
+    bawaan: j['bawaan'] as bool,
+  );
+
+  final int id;
+  final String nama;
+  final double komisiPersen;
+
+  /// "Jual langsung": tidak bisa dihapus.
+  final bool bawaan;
+}
+
+class AnalisisHarga {
+  const AnalisisHarga({
+    required this.potonganKomisi,
+    required this.untungPerPorsi,
+    required this.marginAktualPersen,
+    required this.foodCostPersen,
+  });
+
+  factory AnalisisHarga.fromJson(Map<String, dynamic> j) => AnalisisHarga(
+    potonganKomisi: j['potongan_komisi'] as int,
+    untungPerPorsi: j['untung_per_porsi'] as int,
+    marginAktualPersen: (j['margin_aktual_persen'] as num).toDouble(),
+    foodCostPersen: (j['food_cost_persen'] as num).toDouble(),
+  );
+
+  final int potonganKomisi;
+  final int untungPerPorsi;
+  final double marginAktualPersen;
+  final double foodCostPersen;
+}
+
+class HargaChannel {
+  const HargaChannel({
+    required this.id,
+    required this.nama,
+    required this.komisiPersen,
+    required this.bawaan,
+    required this.hargaSaran,
+    required this.untungPerPorsi,
+    required this.galat,
+  });
+
+  factory HargaChannel.fromJson(Map<String, dynamic> j) => HargaChannel(
+    id: j['id'] as int,
+    nama: j['nama'] as String,
+    komisiPersen: (j['komisi_persen'] as num).toDouble(),
+    bawaan: j['bawaan'] as bool,
+    hargaSaran: j['harga_saran'] as int?,
+    untungPerPorsi: j['untung_per_porsi'] as int?,
+    galat: j['galat'] as String?,
+  );
+
+  final int id;
+  final String nama;
+  final double komisiPersen;
+  final bool bawaan;
+
+  /// null jika tidak bisa dihitung, alasannya di [galat].
+  final int? hargaSaran;
+  final int? untungPerPorsi;
+  final String? galat;
+}
+
+class HargaResep {
+  const HargaResep({
+    required this.resepId,
+    required this.nama,
+    required this.hasilJumlah,
+    required this.hasilSatuan,
+    required this.hppPerPorsi,
+    required this.targetMarginPersen,
+    required this.pembulatan,
+    required this.hargaJual,
+    required this.hargaJualTersimpan,
+    required this.analisis,
+    required this.status,
+    required this.channel,
+  });
+
+  factory HargaResep.fromJson(Map<String, dynamic> j) => HargaResep(
+    resepId: j['resep_id'] as int,
+    nama: j['nama'] as String,
+    hasilJumlah: (j['hasil_jumlah'] as num).toDouble(),
+    hasilSatuan: j['hasil_satuan'] as String,
+    hppPerPorsi: j['hpp_per_porsi'] as int,
+    targetMarginPersen: (j['target_margin_persen'] as num).toDouble(),
+    pembulatan: j['pembulatan'] as int,
+    hargaJual: j['harga_jual'] as int?,
+    hargaJualTersimpan: j['harga_jual_tersimpan'] as int?,
+    analisis: j['analisis'] == null
+        ? null
+        : AnalisisHarga.fromJson(j['analisis'] as Map<String, dynamic>),
+    status: StatusMargin.dariKode(j['status'] as String),
+    channel: [
+      for (final c in j['channel'] as List<dynamic>)
+        HargaChannel.fromJson(c as Map<String, dynamic>),
+    ],
+  );
+
+  final int resepId;
+  final String nama;
+  final double hasilJumlah;
+  final String hasilSatuan;
+  final int hppPerPorsi;
+  final double targetMarginPersen;
+  final int pembulatan;
+
+  /// Harga yang dianalisis (pratinjau atau yang tersimpan).
+  final int? hargaJual;
+  final int? hargaJualTersimpan;
+  final AnalisisHarga? analisis;
+  final StatusMargin status;
+  final List<HargaChannel> channel;
+}
+
+class BahanNaik {
+  const BahanNaik({
+    required this.bahanId,
+    required this.nama,
+    required this.hargaLama,
+    required this.hargaBaru,
+    required this.jumlahBeli,
+    required this.satuanBeli,
+    required this.persenNaik,
+  });
+
+  factory BahanNaik.fromJson(Map<String, dynamic> j) => BahanNaik(
+    bahanId: j['bahan_id'] as int,
+    nama: j['nama'] as String,
+    hargaLama: j['harga_lama'] as int,
+    hargaBaru: j['harga_baru'] as int,
+    jumlahBeli: (j['jumlah_beli'] as num).toDouble(),
+    satuanBeli: j['satuan_beli'] as String,
+    persenNaik: (j['persen_naik'] as num).toDouble(),
+  );
+
+  final int bahanId;
+  final String nama;
+  final int hargaLama;
+  final int hargaBaru;
+  final double jumlahBeli;
+  final String satuanBeli;
+  final double persenNaik;
+}
+
+class Dashboard {
+  const Dashboard({
+    required this.namaUsaha,
+    required this.jumlahBahan,
+    required this.jumlahResep,
+    required this.jumlahAman,
+    required this.jumlahTipis,
+    required this.jumlahRugi,
+    required this.jumlahBelumAdaHarga,
+    required this.perluPerhatian,
+    required this.bahanNaik,
+  });
+
+  factory Dashboard.fromJson(Map<String, dynamic> j) => Dashboard(
+    namaUsaha: j['nama_usaha'] as String,
+    jumlahBahan: j['jumlah_bahan'] as int,
+    jumlahResep: j['jumlah_resep'] as int,
+    jumlahAman: j['jumlah_aman'] as int,
+    jumlahTipis: j['jumlah_tipis'] as int,
+    jumlahRugi: j['jumlah_rugi'] as int,
+    jumlahBelumAdaHarga: j['jumlah_belum_ada_harga'] as int,
+    perluPerhatian: [
+      for (final r in j['perlu_perhatian'] as List<dynamic>)
+        RingkasanResep.fromJson(r as Map<String, dynamic>),
+    ],
+    bahanNaik: [
+      for (final b in j['bahan_naik'] as List<dynamic>)
+        BahanNaik.fromJson(b as Map<String, dynamic>),
+    ],
+  );
+
+  final String namaUsaha;
+  final int jumlahBahan;
+  final int jumlahResep;
+  final int jumlahAman;
+  final int jumlahTipis;
+  final int jumlahRugi;
+  final int jumlahBelumAdaHarga;
+  final List<RingkasanResep> perluPerhatian;
+  final List<BahanNaik> bahanNaik;
+}
+
+class DampakResep {
+  const DampakResep({
+    required this.resepId,
+    required this.nama,
+    required this.hppLama,
+    required this.hppBaru,
+    required this.marginLama,
+    required this.marginBaru,
+    required this.statusLama,
+    required this.statusBaru,
+  });
+
+  factory DampakResep.fromJson(Map<String, dynamic> j) => DampakResep(
+    resepId: j['resep_id'] as int,
+    nama: j['nama'] as String,
+    hppLama: j['hpp_lama'] as int,
+    hppBaru: j['hpp_baru'] as int,
+    marginLama: (j['margin_lama'] as num?)?.toDouble(),
+    marginBaru: (j['margin_baru'] as num?)?.toDouble(),
+    statusLama: StatusMargin.dariKode(j['status_lama'] as String),
+    statusBaru: StatusMargin.dariKode(j['status_baru'] as String),
+  );
+
+  final int resepId;
+  final String nama;
+  final int hppLama;
+  final int hppBaru;
+  final double? marginLama;
+  final double? marginBaru;
+  final StatusMargin statusLama;
+  final StatusMargin statusBaru;
+
+  bool get statusBerubah => statusLama != statusBaru;
+}
+
+class HasilHargaMassal {
+  const HasilHargaMassal({required this.jumlahDiubah, required this.resep});
+
+  factory HasilHargaMassal.fromJson(Map<String, dynamic> j) => HasilHargaMassal(
+    jumlahDiubah: j['jumlah_diubah'] as int,
+    resep: [
+      for (final r in j['resep'] as List<dynamic>)
+        DampakResep.fromJson(r as Map<String, dynamic>),
+    ],
+  );
+
+  final int jumlahDiubah;
+  final List<DampakResep> resep;
+}

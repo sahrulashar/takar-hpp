@@ -5,7 +5,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/takar_repo.dart';
 import '../../core/widgets.dart';
 
-/// Layar pembuka: memuat pengaturan, lalu ke onboarding (sekali saja) atau ke resep.
+/// Layar pembuka: memuat pengaturan, lalu ke onboarding (sekali saja) atau ke beranda.
 class MulaiPage extends ConsumerWidget {
   const MulaiPage({super.key});
 
@@ -16,7 +16,7 @@ class MulaiPage extends ConsumerWidget {
     if (data != null) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (context.mounted) {
-          context.go(data.onboardingSelesai ? '/resep' : '/onboarding');
+          context.go(data.onboardingSelesai ? '/beranda' : '/onboarding');
         }
       });
     }

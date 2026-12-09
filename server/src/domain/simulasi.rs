@@ -45,34 +45,66 @@ pub fn simulasi_perubahan_harga(
         bahan.harga_beli *= Decimal::ONE + persen_perubahan / Decimal::ONE_HUNDRED;
     }
 
-    let mut hasil = Vec::new();
-    for resep_id in katalog.resep_memakai_bahan(bahan_id) {
-        let resep = katalog.resep(resep_id)?;
-        let hpp_lama = katalog.hitung_hpp(resep_id)?.hpp_per_porsi;
-        let hpp_baru = katalog_baru.hitung_hpp(resep_id)?.hpp_per_porsi;
-        let margin = |hpp: Decimal| -> Hasil<Option<Decimal>> {
-            resep
-                .harga_jual
-                .map(|harga| {
-                    analisis_harga(harga, hpp, Decimal::ZERO).map(|a| a.margin_aktual_persen)
-                })
-                .transpose()
-        };
-        let margin_lama = margin(hpp_lama)?;
-        let margin_baru = margin(hpp_baru)?;
-        hasil.push(DampakResep {
-            resep_id,
-            nama: resep.nama.clone(),
-            hpp_lama,
-            hpp_baru,
-            status_lama: status_dari_margin(margin_lama, target_margin_persen),
-            status_baru: status_dari_margin(margin_baru, target_margin_persen),
-            margin_lama,
-            margin_baru,
-        });
-    }
+    let mut hasil = katalog
+        .resep_memakai_bahan(bahan_id)
+        .into_iter()
+        .map(|resep_id| dampak(katalog, &katalog_baru, resep_id, target_margin_persen))
+        .collect::<Hasil<Vec<_>>>()?;
     hasil.sort_by_key(|d| d.nama.to_lowercase());
     Ok(hasil)
+}
+
+/// Bandingkan dua keadaan katalog (sebelum & sesudah update harga massal).
+/// Mengembalikan resep yang HPP per porsinya berubah, urut nama. Resep yang gagal
+/// dihitung di salah satu keadaan dilewati.
+pub fn bandingkan_katalog(
+    lama: &Katalog,
+    baru: &Katalog,
+    target_margin_persen: Decimal,
+) -> Hasil<Vec<DampakResep>> {
+    validasi_margin(target_margin_persen)?;
+    let mut hasil: Vec<DampakResep> = lama
+        .semua_resep()
+        .filter_map(|r| dampak(lama, baru, r.id, target_margin_persen).ok())
+        .filter(|d| d.hpp_lama != d.hpp_baru)
+        .collect();
+    hasil.sort_by(|a, b| {
+        a.nama
+            .to_lowercase()
+            .cmp(&b.nama.to_lowercase())
+            .then(a.resep_id.cmp(&b.resep_id))
+    });
+    Ok(hasil)
+}
+
+/// HPP, margin (jual langsung, komisi 0%), dan status satu resep di dua keadaan katalog.
+fn dampak(
+    lama: &Katalog,
+    baru: &Katalog,
+    resep_id: i64,
+    target_margin_persen: Decimal,
+) -> Hasil<DampakResep> {
+    let resep = lama.resep(resep_id)?;
+    let hpp_lama = lama.hitung_hpp(resep_id)?.hpp_per_porsi;
+    let hpp_baru = baru.hitung_hpp(resep_id)?.hpp_per_porsi;
+    let margin = |hpp: Decimal| -> Hasil<Option<Decimal>> {
+        resep
+            .harga_jual
+            .map(|harga| analisis_harga(harga, hpp, Decimal::ZERO).map(|a| a.margin_aktual_persen))
+            .transpose()
+    };
+    let margin_lama = margin(hpp_lama)?;
+    let margin_baru = margin(hpp_baru)?;
+    Ok(DampakResep {
+        resep_id,
+        nama: resep.nama.clone(),
+        hpp_lama,
+        hpp_baru,
+        status_lama: status_dari_margin(margin_lama, target_margin_persen),
+        status_baru: status_dari_margin(margin_baru, target_margin_persen),
+        margin_lama,
+        margin_baru,
+    })
 }
 
 #[cfg(test)]
@@ -174,5 +206,24 @@ mod tests {
         assert!(simulasi_perubahan_harga(&k, 1, dec!(-100), dec!(40)).is_err());
         assert!(simulasi_perubahan_harga(&k, 1, dec!(10), dec!(96)).is_err());
         assert!(simulasi_perubahan_harga(&k, 99, dec!(10), dec!(40)).is_err());
+    }
+
+    #[test]
+    fn bandingkan_dua_katalog() {
+        let lama = katalog();
+        let mut baru = lama.clone();
+        // Gula naik 2x, kopi tetap
+        baru.bahan_mut(1).unwrap().harga_beli = dec!(30000);
+        let d = bandingkan_katalog(&lama, &baru, dec!(40)).unwrap();
+        let nama: Vec<&str> = d.iter().map(|x| x.nama.as_str()).collect();
+        assert_eq!(nama, vec!["Es kopi gula", "Teh manis"]);
+        assert_eq!(d[1].status_lama, StatusMargin::Aman);
+        assert_eq!(d[1].status_baru, StatusMargin::Tipis);
+
+        // Tidak ada perubahan → kosong
+        assert!(bandingkan_katalog(&lama, &lama, dec!(40))
+            .unwrap()
+            .is_empty());
+        assert!(bandingkan_katalog(&lama, &baru, dec!(96)).is_err());
     }
 }

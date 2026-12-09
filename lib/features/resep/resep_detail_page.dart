@@ -2,11 +2,14 @@ import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:share_plus/share_plus.dart';
 
 import '../../core/format_angka.dart';
 import '../../core/model.dart';
 import '../../core/takar_repo.dart';
 import '../../core/widgets.dart';
+import 'bagian_harga.dart';
+import 'teks_bagikan.dart';
 
 /// Warna irisan pie, dipakai bergiliran.
 const _warnaPie = [
@@ -47,6 +50,21 @@ class ResepDetailPage extends ConsumerWidget {
     }
   }
 
+  Future<void> _bagikan(BuildContext context, WidgetRef ref) async {
+    try {
+      final harga = await ref.read(hargaResepProvider(id).future);
+      final namaUsaha = ref.read(pengaturanProvider).value?.namaUsaha ?? '';
+      await SharePlus.instance.share(
+        ShareParams(
+          text: teksBagikan(harga, namaUsaha: namaUsaha),
+          subject: harga.nama,
+        ),
+      );
+    } catch (e) {
+      if (context.mounted) tampilkanPesan(context, pesanGalat(e), galat: true);
+    }
+  }
+
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final resep = ref.watch(resepProvider(id));
@@ -57,6 +75,11 @@ class ResepDetailPage extends ConsumerWidget {
         title: Text(r?.nama ?? 'Resep'),
         actions: [
           if (r != null) ...[
+            IconButton(
+              tooltip: 'Bagikan ke WhatsApp',
+              onPressed: hpp.hasValue ? () => _bagikan(context, ref) : null,
+              icon: const Icon(Icons.share_outlined),
+            ),
             IconButton(
               tooltip: 'Ubah resep',
               onPressed: () => context.push('/resep/$id/ubah'),
@@ -80,6 +103,7 @@ class ResepDetailPage extends ConsumerWidget {
           onRefresh: () async {
             ref.invalidate(resepProvider(id));
             ref.invalidate(hppResepProvider(id));
+            ref.invalidate(hargaResepProvider(id));
             try {
               await ref.read(hppResepProvider(id).future);
             } catch (_) {
@@ -130,7 +154,6 @@ class ResepDetailPage extends ConsumerWidget {
   }
 
   List<Widget> _isiHpp(BuildContext context, Resep r, RincianHpp h) {
-    final tema = Theme.of(context);
     return [
       Row(
         children: [
@@ -150,18 +173,7 @@ class ResepDetailPage extends ConsumerWidget {
           ),
         ],
       ),
-      if (r.hargaJual != null)
-        Card(
-          child: ListTile(
-            title: const Text('Harga jual sekarang'),
-            trailing: Text(
-              formatRupiah(r.hargaJual!),
-              style: tema.textTheme.titleMedium?.copyWith(
-                fontWeight: FontWeight.w700,
-              ),
-            ),
-          ),
-        ),
+      BagianHarga(resepId: r.id),
       const JudulBagian('Komposisi biaya'),
       if (h.komponen.isEmpty)
         const Text('Belum ada biaya. Tambahkan bahan ke resep ini.')

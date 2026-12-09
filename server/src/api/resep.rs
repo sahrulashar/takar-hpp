@@ -10,10 +10,15 @@ use crate::api::{HasilApi, IdPath, JsonMasuk, StateApp};
 use crate::db::{katalog, resep, usaha};
 use crate::domain::angka::ke_rupiah;
 use crate::domain::status::{status_resep, StatusMargin};
-use crate::error::TakarError;
+use crate::error::{Hasil, TakarError};
 
 /// GET /api/resep: daftar resep beserta HPP per porsi & status margin (jual langsung).
 pub async fn daftar(State(app): State<StateApp>) -> HasilApi<Vec<RingkasanResepDto>> {
+    Ok(Json(ringkasan_semua(&app).await?))
+}
+
+/// Ringkasan semua resep (dipakai daftar resep & dashboard).
+pub(crate) async fn ringkasan_semua(app: &StateApp) -> Hasil<Vec<RingkasanResepDto>> {
     let semua = resep::daftar(&app.pool, app.usaha_id).await?;
     let katalog = katalog::muat(&app.pool, app.usaha_id).await?;
     let target = usaha::ambil_pengaturan(&app.pool, app.usaha_id)
@@ -42,7 +47,7 @@ pub async fn daftar(State(app): State<StateApp>) -> HasilApi<Vec<RingkasanResepD
             galat,
         });
     }
-    Ok(Json(hasil))
+    Ok(hasil)
 }
 
 /// GET /api/resep/{id}

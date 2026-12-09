@@ -371,6 +371,34 @@ pub async fn hapus(pool: &MySqlPool, usaha_id: i64, id: i64) -> Hasil<()> {
     Ok(())
 }
 
+/// Ubah harga jual saja (dari bagian "Harga jual" di detail resep). `None` = kosongkan.
+pub async fn ubah_harga_jual(
+    pool: &MySqlPool,
+    usaha_id: i64,
+    id: i64,
+    harga_jual: Option<i64>,
+) -> Hasil<()> {
+    if let Some(harga) = harga_jual {
+        if harga <= 0 {
+            return Err(TakarError::validasi("Harga jual harus lebih dari 0"));
+        }
+        cek_rupiah(harga, "Harga jual")?;
+    }
+    let hasil = sqlx::query(
+        "UPDATE resep SET harga_jual = ?, diperbarui_pada = UTC_TIMESTAMP()          WHERE id = ? AND usaha_id = ?",
+    )
+    .bind(harga_jual)
+    .bind(id)
+    .bind(usaha_id)
+    .execute(pool)
+    .await?;
+    if hasil.rows_affected() == 0 {
+        // Bisa juga karena nilainya sama; pastikan resepnya memang ada.
+        ambil(pool, usaha_id, id).await?;
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

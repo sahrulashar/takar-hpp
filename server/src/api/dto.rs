@@ -12,10 +12,12 @@ use crate::db::channel::Channel;
 use crate::db::resep::{DataItem, DataResep, InputBiaya, InputItem, InputResep};
 use crate::db::usaha::Pengaturan;
 use crate::domain::angka::{dari_f64, ke_persen, ke_rupiah};
-use crate::domain::harga::Pembulatan;
+use crate::domain::harga::{AnalisisHarga, Pembulatan};
 use crate::domain::hpp::{JenisKomponen, RincianHpp};
 use crate::domain::model::{BasisBiaya, Komponen};
+use crate::domain::simulasi::DampakResep;
 use crate::domain::status::StatusMargin;
+use crate::domain::tren::Kenaikan;
 use crate::error::{Hasil, TakarError};
 
 /// Jumlah (`Decimal` 4 desimal dari database) → angka JSON.
@@ -408,4 +410,161 @@ pub struct HitungDrafDto {
     #[serde(default)]
     pub resep_id: Option<i64>,
     pub resep: InputResepDto,
+}
+
+// ---------- Harga jual & channel ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct AnalisisHargaDto {
+    pub potongan_komisi: i64,
+    pub untung_per_porsi: i64,
+    pub margin_aktual_persen: f64,
+    pub food_cost_persen: f64,
+}
+
+impl TryFrom<&AnalisisHarga> for AnalisisHargaDto {
+    type Error = TakarError;
+    fn try_from(a: &AnalisisHarga) -> Hasil<Self> {
+        Ok(Self {
+            potongan_komisi: ke_rupiah(a.potongan_komisi)?,
+            untung_per_porsi: ke_rupiah(a.untung_per_porsi)?,
+            margin_aktual_persen: ke_persen(a.margin_aktual_persen),
+            food_cost_persen: ke_persen(a.food_cost_persen),
+        })
+    }
+}
+
+/// Satu baris tabel "harga saran per channel".
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct HargaChannelDto {
+    pub id: i64,
+    pub nama: String,
+    pub komisi_persen: f64,
+    pub bawaan: bool,
+    /// `None` jika tidak bisa dihitung (lihat `galat`), mis. margin + komisi ≥ 100%.
+    pub harga_saran: Option<i64>,
+    /// Untung bersih per porsi jika dijual di harga saran (sudah dipotong komisi).
+    pub untung_per_porsi: Option<i64>,
+    pub galat: Option<String>,
+}
+
+/// Bagian "Harga jual" di detail resep.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct HargaResepDto {
+    pub resep_id: i64,
+    pub nama: String,
+    pub hasil_jumlah: f64,
+    pub hasil_satuan: String,
+    pub hpp_per_porsi: i64,
+    pub target_margin_persen: f64,
+    pub pembulatan: i64,
+    /// Harga yang dianalisis: dari parameter `harga_jual` jika ada, kalau tidak yang tersimpan.
+    pub harga_jual: Option<i64>,
+    pub harga_jual_tersimpan: Option<i64>,
+    /// Analisis harga jual untuk jual langsung (komisi 0%). `None` jika belum ada harga.
+    pub analisis: Option<AnalisisHargaDto>,
+    pub status: StatusMargin,
+    pub channel: Vec<HargaChannelDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ParamHargaDto {
+    #[serde(default)]
+    pub harga_jual: Option<i64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct InputHargaJualDto {
+    pub harga_jual: Option<i64>,
+}
+
+// ---------- Dashboard ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BahanNaikDto {
+    pub bahan_id: i64,
+    pub nama: String,
+    /// Harga awal, disetarakan ke kemasan terbaru.
+    pub harga_lama: i64,
+    pub harga_baru: i64,
+    pub jumlah_beli: f64,
+    pub satuan_beli: String,
+    pub persen_naik: f64,
+}
+
+impl BahanNaikDto {
+    pub fn dari(bahan_id: i64, nama: &str, k: &Kenaikan) -> Hasil<Self> {
+        Ok(Self {
+            bahan_id,
+            nama: nama.to_string(),
+            harga_lama: ke_rupiah(k.harga_lama)?,
+            harga_baru: ke_rupiah(k.harga_baru)?,
+            jumlah_beli: angka(k.jumlah_beli),
+            satuan_beli: k.satuan_beli.kode().to_string(),
+            persen_naik: ke_persen(k.persen),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DashboardDto {
+    pub nama_usaha: String,
+    pub jumlah_bahan: usize,
+    pub jumlah_resep: usize,
+    pub jumlah_aman: usize,
+    pub jumlah_tipis: usize,
+    pub jumlah_rugi: usize,
+    pub jumlah_belum_ada_harga: usize,
+    /// Resep RUGI lalu TIPIS.
+    pub perlu_perhatian: Vec<RingkasanResepDto>,
+    /// Bahan yang harganya naik dalam 7 hari terakhir, kenaikan terbesar dulu.
+    pub bahan_naik: Vec<BahanNaikDto>,
+}
+
+// ---------- Update harga massal ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct HargaBahanDto {
+    pub bahan_id: i64,
+    pub harga_beli: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct InputHargaMassalDto {
+    pub perubahan: Vec<HargaBahanDto>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct DampakResepDto {
+    pub resep_id: i64,
+    pub nama: String,
+    pub hpp_lama: i64,
+    pub hpp_baru: i64,
+    pub margin_lama: Option<f64>,
+    pub margin_baru: Option<f64>,
+    pub status_lama: StatusMargin,
+    pub status_baru: StatusMargin,
+}
+
+impl TryFrom<&DampakResep> for DampakResepDto {
+    type Error = TakarError;
+    fn try_from(d: &DampakResep) -> Hasil<Self> {
+        Ok(Self {
+            resep_id: d.resep_id,
+            nama: d.nama.clone(),
+            hpp_lama: ke_rupiah(d.hpp_lama)?,
+            hpp_baru: ke_rupiah(d.hpp_baru)?,
+            margin_lama: d.margin_lama.map(ke_persen),
+            margin_baru: d.margin_baru.map(ke_persen),
+            status_lama: d.status_lama,
+            status_baru: d.status_baru,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct HasilHargaMassalDto {
+    pub jumlah_diubah: usize,
+    /// Resep yang HPP-nya berubah karena update ini, urut nama.
+    pub resep: Vec<DampakResepDto>,
 }

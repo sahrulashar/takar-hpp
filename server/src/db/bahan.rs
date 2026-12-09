@@ -275,6 +275,85 @@ pub async fn riwayat(pool: &MySqlPool, usaha_id: i64, id: i64) -> Hasil<Vec<Riwa
     .await?)
 }
 
+/// Satu baris riwayat harga beserta nama bahannya (untuk tren di dashboard).
+#[derive(Debug, Clone, PartialEq, sqlx::FromRow)]
+pub struct RiwayatUsaha {
+    pub bahan_id: i64,
+    pub nama: String,
+    pub harga_beli: i64,
+    pub jumlah_beli: Decimal,
+    pub satuan_beli: String,
+    /// 1 jika dicatat dalam `hari` terakhir.
+    pub dalam_jendela: i64,
+}
+
+/// Semua riwayat harga bahan milik usaha, urut per bahan dari yang paling lama.
+pub async fn riwayat_usaha(pool: &MySqlPool, usaha_id: i64, hari: i64) -> Hasil<Vec<RiwayatUsaha>> {
+    Ok(sqlx::query_as(
+        "SELECT r.bahan_id, b.nama, r.harga_beli, r.jumlah_beli, r.satuan_beli,          CAST(r.tanggal >= UTC_TIMESTAMP() - INTERVAL ? DAY AS SIGNED) AS dalam_jendela          FROM riwayat_harga r JOIN bahan b ON b.id = r.bahan_id          WHERE b.usaha_id = ? ORDER BY r.bahan_id, r.tanggal, r.id",
+    )
+    .bind(hari)
+    .bind(usaha_id)
+    .fetch_all(pool)
+    .await?)
+}
+
+/// Ubah harga beli banyak bahan sekaligus (ukuran kemasan tetap). Dipanggil di dalam
+/// transaksi milik pemanggil. Riwayat dicatat untuk setiap harga yang benar-benar berubah.
+/// Mengembalikan jumlah bahan yang harganya berubah.
+pub async fn ubah_harga_massal(
+    conn: &mut MySqlConnection,
+    usaha_id: i64,
+    perubahan: &[(i64, i64)],
+) -> Hasil<usize> {
+    let mut dilihat = std::collections::HashSet::new();
+    if let Some((id, _)) = perubahan.iter().find(|(id, _)| !dilihat.insert(*id)) {
+        return Err(TakarError::validasi(format!(
+            "Bahan dengan id {id} dikirim lebih dari sekali"
+        )));
+    }
+    let mut berubah = 0;
+    for &(id, harga) in perubahan {
+        let lama: Option<(String, i64, Decimal, String)> = sqlx::query_as(
+            "SELECT nama, harga_beli, jumlah_beli, satuan_beli FROM bahan              WHERE id = ? AND usaha_id = ? FOR UPDATE",
+        )
+        .bind(id)
+        .bind(usaha_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+        let (nama, harga_lama, jumlah_beli, satuan_beli) =
+            lama.ok_or_else(|| TakarError::tidak_ditemukan("Bahan tidak ditemukan"))?;
+        if harga <= 0 {
+            return Err(TakarError::validasi(format!(
+                "Harga {nama} harus lebih dari 0"
+            )));
+        }
+        cek_rupiah(harga, &format!("Harga {nama}"))?;
+        if harga == harga_lama {
+            continue;
+        }
+        sqlx::query(
+            "UPDATE bahan SET harga_beli = ?, diperbarui_pada = UTC_TIMESTAMP()              WHERE id = ? AND usaha_id = ?",
+        )
+        .bind(harga)
+        .bind(id)
+        .bind(usaha_id)
+        .execute(&mut *conn)
+        .await?;
+        sqlx::query(
+            "INSERT INTO riwayat_harga (bahan_id, harga_beli, jumlah_beli, satuan_beli)              VALUES (?, ?, ?, ?)",
+        )
+        .bind(id)
+        .bind(harga)
+        .bind(jumlah_beli)
+        .bind(&satuan_beli)
+        .execute(&mut *conn)
+        .await?;
+        berubah += 1;
+    }
+    Ok(berubah)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -404,5 +483,56 @@ mod tests {
             hapus(&pool, u, b.id).await.unwrap_err().kode,
             KodeError::TidakDitemukan
         );
+    }
+
+    #[sqlx::test]
+    async fn update_harga_massal(pool: MySqlPool) {
+        let u = usaha::buat(&pool, "").await.unwrap();
+        let m = tambah(&pool, u, &mentega()).await.unwrap();
+        let mut gula = mentega();
+        gula.nama = "Gula".into();
+        gula.harga_beli = 15_000;
+        let g = tambah(&pool, u, &gula).await.unwrap();
+
+        let mut tx = pool.begin().await.unwrap();
+        // gula tidak berubah → tidak dihitung, tidak menambah riwayat
+        let n = ubah_harga_massal(&mut tx, u, &[(m.id, 100_000), (g.id, 15_000)])
+            .await
+            .unwrap();
+        tx.commit().await.unwrap();
+        assert_eq!(n, 1);
+        assert_eq!(ambil(&pool, u, m.id).await.unwrap().harga_beli, 100_000);
+        assert_eq!(riwayat(&pool, u, m.id).await.unwrap().len(), 2);
+        assert_eq!(riwayat(&pool, u, g.id).await.unwrap().len(), 1);
+
+        let r = riwayat_usaha(&pool, u, 7).await.unwrap();
+        assert_eq!(r.len(), 3);
+        assert!(r.iter().all(|x| x.dalam_jendela == 1));
+        // 8 hari lalu tidak masuk jendela 7 hari
+        sqlx::query("UPDATE riwayat_harga SET tanggal = UTC_TIMESTAMP() - INTERVAL 8 DAY WHERE bahan_id = ?")
+            .bind(g.id)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let r = riwayat_usaha(&pool, u, 7).await.unwrap();
+        assert_eq!(r.iter().filter(|x| x.dalam_jendela == 0).count(), 1);
+
+        // Validasi: harga 0, bahan usaha lain, id ganda. Semua dibatalkan.
+        let lain = usaha::buat(&pool, "").await.unwrap();
+        for perubahan in [
+            vec![(m.id, 0)],
+            vec![(m.id, 90_000), (g.id, -5)],
+            vec![(m.id, 90_000), (m.id, 95_000)],
+        ] {
+            let mut tx = pool.begin().await.unwrap();
+            assert!(ubah_harga_massal(&mut tx, u, &perubahan).await.is_err());
+        }
+        let mut tx = pool.begin().await.unwrap();
+        let e = ubah_harga_massal(&mut tx, lain, &[(m.id, 90_000)])
+            .await
+            .unwrap_err();
+        assert_eq!(e.kode, KodeError::TidakDitemukan);
+        drop(tx);
+        assert_eq!(ambil(&pool, u, m.id).await.unwrap().harga_beli, 100_000);
     }
 }

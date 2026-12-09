@@ -8,3 +8,4 @@ pub mod model;
 pub mod satuan;
 pub mod simulasi;
 pub mod status;
+pub mod tren;

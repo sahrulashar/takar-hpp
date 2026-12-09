@@ -52,7 +52,7 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
             ),
           );
       ref.invalidate(pengaturanProvider);
-      if (mounted) context.go('/resep');
+      if (mounted) context.go('/beranda');
     } catch (e) {
       if (mounted) tampilkanPesan(context, pesanGalat(e), galat: true);
       if (mounted) setState(() => _menyimpan = false);
