@@ -1,0 +1,10 @@
+//! Logika murni Takar: tanpa database, tanpa I/O. Semua uang memakai `Decimal`.
+
+pub mod angka;
+pub mod bep;
+pub mod harga;
+pub mod hpp;
+pub mod model;
+pub mod satuan;
+pub mod simulasi;
+pub mod status;
