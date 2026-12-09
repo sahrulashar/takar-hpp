@@ -1,5 +1,5 @@
 name: takar
-description: "A new Flutter project."
+description: "Takar - kalkulator HPP & resep untuk UMKM F&B."
 # The following line prevents the package from being accidentally published to
 # pub.dev using `flutter pub publish`. This is preferred for private packages.
 publish_to: 'none' # Remove this line if you wish to publish to pub.dev
@@ -37,6 +37,9 @@ dependencies:
   cupertino_icons: ^1.0.8
   http: ^1.6.0
   intl: ^0.20.3
+  flutter_riverpod: ^3.5.0
+  go_router: ^18.2.0
+  fl_chart: ^1.3.2
 dev_dependencies:
   flutter_test:
     sdk: flutter
