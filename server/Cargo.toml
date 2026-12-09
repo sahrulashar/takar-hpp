@@ -1,0 +1,21 @@
+[package]
+name = "takar_server"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+axum = { version = "0.8.9", features = ["macros"] }
+dotenvy = "0.15.7"
+rust_decimal = "1.43.0"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+sqlx = { version = "0.9.1", default-features = false, features = ["runtime-tokio", "mysql", "rust_decimal", "migrate", "macros"] }
+thiserror = "2.0.21"
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal"] }
+tracing = "0.1.44"
+tracing-subscriber = { version = "0.3.23", features = ["env-filter"] }
+
+[dev-dependencies]
+http-body-util = "0.1.5"
+rust_decimal_macros = "1.40.0"
+tower = { version = "0.5.3", features = ["util"] }

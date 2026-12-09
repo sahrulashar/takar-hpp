@@ -1,0 +1,4 @@
+/target
+# Berisi password database: jangan pernah di-commit
+.env
+/db/setup_dev.sql

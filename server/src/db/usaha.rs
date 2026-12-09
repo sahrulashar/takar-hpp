@@ -1,0 +1,185 @@
+//! Usaha & pengaturannya (tabel `usaha`).
+
+use rust_decimal::Decimal;
+use sqlx::mysql::{MySqlConnection, MySqlPool};
+
+use crate::db::{cek_rupiah, teks_opsional};
+use crate::domain::harga::{validasi_margin, Pembulatan};
+use crate::error::{Hasil, TakarError};
+
+/// Channel jual yang dibuat untuk setiap usaha baru. Komisi 0, diisi sendiri oleh pengguna.
+pub const CHANNEL_BAWAAN: [&str; 4] = ["Jual langsung", "GoFood", "GrabFood", "ShopeeFood"];
+
+#[derive(Debug, Clone, PartialEq)]
+pub struct Pengaturan {
+    pub nama_usaha: String,
+    pub target_margin_persen: Decimal,
+    pub pembulatan: Pembulatan,
+    pub biaya_tetap_bulanan: i64,
+    pub onboarding_selesai: bool,
+}
+
+/// Buat usaha baru beserta channel bawaannya. Mengembalikan id usaha.
+pub async fn buat(pool: &MySqlPool, nama_usaha: &str) -> Hasil<i64> {
+    let nama = teks_opsional(Some(nama_usaha), "Nama usaha", 100)?.unwrap_or_default();
+    let mut tx = pool.begin().await?;
+    let usaha_id = sqlx::query("INSERT INTO usaha (nama_usaha) VALUES (?)")
+        .bind(&nama)
+        .execute(&mut *tx)
+        .await?
+        .last_insert_id() as i64;
+    isi_channel_bawaan(&mut tx, usaha_id).await?;
+    tx.commit().await?;
+    Ok(usaha_id)
+}
+
+async fn isi_channel_bawaan(conn: &mut MySqlConnection, usaha_id: i64) -> Hasil<()> {
+    for (urutan, nama) in CHANNEL_BAWAAN.iter().enumerate() {
+        sqlx::query(
+            "INSERT INTO channel_jual (usaha_id, nama, komisi_persen, urutan, bawaan) \
+             VALUES (?, ?, 0, ?, ?)",
+        )
+        .bind(usaha_id)
+        .bind(*nama)
+        .bind(urutan as i32)
+        .bind(urutan == 0)
+        .execute(&mut *conn)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Selama belum ada login: pakai usaha pertama, atau buat satu jika database masih kosong.
+pub async fn pastikan_ada(pool: &MySqlPool) -> Hasil<i64> {
+    let ada: Option<i64> = sqlx::query_scalar("SELECT id FROM usaha ORDER BY id LIMIT 1")
+        .fetch_optional(pool)
+        .await?;
+    match ada {
+        Some(id) => Ok(id),
+        None => buat(pool, "").await,
+    }
+}
+
+#[derive(sqlx::FromRow)]
+struct BarisPengaturan {
+    nama_usaha: String,
+    target_margin_persen: Decimal,
+    pembulatan: i32,
+    biaya_tetap_bulanan: i64,
+    onboarding_selesai: bool,
+}
+
+pub async fn ambil_pengaturan(pool: &MySqlPool, usaha_id: i64) -> Hasil<Pengaturan> {
+    let b: BarisPengaturan = sqlx::query_as(
+        "SELECT nama_usaha, target_margin_persen, pembulatan, biaya_tetap_bulanan, \
+         onboarding_selesai FROM usaha WHERE id = ?",
+    )
+    .bind(usaha_id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(|| TakarError::tidak_ditemukan("Usaha tidak ditemukan"))?;
+    Ok(Pengaturan {
+        nama_usaha: b.nama_usaha,
+        target_margin_persen: b.target_margin_persen,
+        pembulatan: Pembulatan::dari_angka(i64::from(b.pembulatan))?,
+        biaya_tetap_bulanan: b.biaya_tetap_bulanan,
+        onboarding_selesai: b.onboarding_selesai,
+    })
+}
+
+pub async fn simpan_pengaturan(
+    pool: &MySqlPool,
+    usaha_id: i64,
+    pengaturan: &Pengaturan,
+) -> Hasil<Pengaturan> {
+    let nama = teks_opsional(Some(&pengaturan.nama_usaha), "Nama usaha", 100)?.unwrap_or_default();
+    validasi_margin(pengaturan.target_margin_persen)?;
+    if pengaturan.biaya_tetap_bulanan < 0 {
+        return Err(TakarError::validasi(
+            "Biaya tetap bulanan tidak boleh minus",
+        ));
+    }
+    cek_rupiah(pengaturan.biaya_tetap_bulanan, "Biaya tetap bulanan")?;
+
+    let hasil = sqlx::query(
+        "UPDATE usaha SET nama_usaha = ?, target_margin_persen = ?, pembulatan = ?, \
+         biaya_tetap_bulanan = ?, onboarding_selesai = ? WHERE id = ?",
+    )
+    .bind(&nama)
+    .bind(pengaturan.target_margin_persen)
+    .bind(pengaturan.pembulatan.angka() as i32)
+    .bind(pengaturan.biaya_tetap_bulanan)
+    .bind(pengaturan.onboarding_selesai)
+    .bind(usaha_id)
+    .execute(pool)
+    .await?;
+    if hasil.rows_affected() == 0 {
+        // MySQL tidak menghitung baris yang isinya tidak berubah, jadi pastikan usahanya ada.
+        ambil_pengaturan(pool, usaha_id).await?;
+    }
+    ambil_pengaturan(pool, usaha_id).await
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use rust_decimal_macros::dec;
+
+    #[sqlx::test]
+    async fn usaha_baru_punya_pengaturan_default_dan_channel(pool: MySqlPool) {
+        let id = buat(&pool, "  Dapur Mama  ").await.unwrap();
+        let p = ambil_pengaturan(&pool, id).await.unwrap();
+        assert_eq!(p.nama_usaha, "Dapur Mama");
+        assert_eq!(p.target_margin_persen, dec!(40));
+        assert_eq!(p.pembulatan, Pembulatan::LimaRatusan);
+        assert_eq!(p.biaya_tetap_bulanan, 0);
+        assert!(!p.onboarding_selesai);
+
+        let channel: Vec<(String, bool)> = sqlx::query_as(
+            "SELECT nama, bawaan FROM channel_jual WHERE usaha_id = ? ORDER BY urutan",
+        )
+        .bind(id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            channel,
+            vec![
+                ("Jual langsung".to_string(), true),
+                ("GoFood".to_string(), false),
+                ("GrabFood".to_string(), false),
+                ("ShopeeFood".to_string(), false),
+            ]
+        );
+    }
+
+    #[sqlx::test]
+    async fn pastikan_ada_tidak_membuat_dua_kali(pool: MySqlPool) {
+        let a = pastikan_ada(&pool).await.unwrap();
+        let b = pastikan_ada(&pool).await.unwrap();
+        assert_eq!(a, b);
+    }
+
+    #[sqlx::test]
+    async fn simpan_dan_validasi_pengaturan(pool: MySqlPool) {
+        let id = buat(&pool, "").await.unwrap();
+        let mut p = ambil_pengaturan(&pool, id).await.unwrap();
+        p.nama_usaha = "Kue Bu Ani".into();
+        p.target_margin_persen = dec!(35.5);
+        p.pembulatan = Pembulatan::Ribuan;
+        p.biaya_tetap_bulanan = 1_500_000;
+        p.onboarding_selesai = true;
+        let disimpan = simpan_pengaturan(&pool, id, &p).await.unwrap();
+        assert_eq!(disimpan, p);
+        // Simpan ulang tanpa perubahan tetap berhasil
+        assert_eq!(simpan_pengaturan(&pool, id, &p).await.unwrap(), p);
+
+        p.target_margin_persen = dec!(96);
+        assert!(simpan_pengaturan(&pool, id, &p).await.is_err());
+        p.target_margin_persen = dec!(40);
+        p.biaya_tetap_bulanan = -1;
+        assert!(simpan_pengaturan(&pool, id, &p).await.is_err());
+
+        assert!(ambil_pengaturan(&pool, 9999).await.is_err());
+    }
+}

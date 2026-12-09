@@ -1,0 +1,411 @@
+//! Bentuk data JSON yang dikirim/diterima aplikasi.
+//!
+//! Aturan angka: uang = rupiah bulat (`i64`), jumlah & persen = angka desimal (`f64`).
+//! Masuk: `f64` dibulatkan 4 desimal lalu menjadi `Decimal`. Keluar: persen dibulatkan 2 desimal.
+
+use rust_decimal::prelude::ToPrimitive;
+use rust_decimal::Decimal;
+use serde::{Deserialize, Serialize};
+
+use crate::db::bahan::{DataBahan, InputBahan, RiwayatHarga};
+use crate::db::channel::Channel;
+use crate::db::resep::{DataItem, DataResep, InputBiaya, InputItem, InputResep};
+use crate::db::usaha::Pengaturan;
+use crate::domain::angka::{dari_f64, ke_persen, ke_rupiah};
+use crate::domain::harga::Pembulatan;
+use crate::domain::hpp::{JenisKomponen, RincianHpp};
+use crate::domain::model::{BasisBiaya, Komponen};
+use crate::domain::status::StatusMargin;
+use crate::error::{Hasil, TakarError};
+
+/// Jumlah (`Decimal` 4 desimal dari database) → angka JSON.
+pub(crate) fn angka(nilai: Decimal) -> f64 {
+    nilai.normalize().to_f64().unwrap_or(0.0)
+}
+
+// ---------- Referensi ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SatuanDto {
+    pub kode: String,
+    /// "berat", "volume", atau "jumlah"
+    pub dimensi: String,
+    pub satuan_dasar: String,
+    /// Satuan rumah tangga (sdm, sdt, gelas) yang nilainya perkiraan, ditandai "≈" di UI.
+    pub perkiraan: bool,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ReferensiDto {
+    pub satuan: Vec<SatuanDto>,
+    pub kategori_bahan: Vec<String>,
+    pub kategori_resep: Vec<String>,
+}
+
+// ---------- Pengaturan & channel ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct PengaturanDto {
+    pub nama_usaha: String,
+    pub target_margin_persen: f64,
+    /// 100, 500, atau 1000
+    pub pembulatan: i64,
+    pub biaya_tetap_bulanan: i64,
+    pub onboarding_selesai: bool,
+}
+
+impl From<&Pengaturan> for PengaturanDto {
+    fn from(p: &Pengaturan) -> Self {
+        Self {
+            nama_usaha: p.nama_usaha.clone(),
+            target_margin_persen: ke_persen(p.target_margin_persen),
+            pembulatan: p.pembulatan.angka(),
+            biaya_tetap_bulanan: p.biaya_tetap_bulanan,
+            onboarding_selesai: p.onboarding_selesai,
+        }
+    }
+}
+
+impl TryFrom<PengaturanDto> for Pengaturan {
+    type Error = TakarError;
+    fn try_from(d: PengaturanDto) -> Hasil<Self> {
+        Ok(Self {
+            nama_usaha: d.nama_usaha,
+            target_margin_persen: dari_f64(d.target_margin_persen, "Target margin")?,
+            pembulatan: Pembulatan::dari_angka(d.pembulatan)?,
+            biaya_tetap_bulanan: d.biaya_tetap_bulanan,
+            onboarding_selesai: d.onboarding_selesai,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ChannelDto {
+    pub id: i64,
+    pub nama: String,
+    pub komisi_persen: f64,
+    pub bawaan: bool,
+}
+
+impl From<&Channel> for ChannelDto {
+    fn from(c: &Channel) -> Self {
+        Self {
+            id: c.id,
+            nama: c.nama.clone(),
+            komisi_persen: ke_persen(c.komisi_persen),
+            bawaan: c.bawaan,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct InputChannelDto {
+    pub nama: String,
+    #[serde(default)]
+    pub komisi_persen: f64,
+}
+
+// ---------- Bahan ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BahanDto {
+    pub id: i64,
+    pub nama: String,
+    pub kategori: String,
+    pub harga_beli: i64,
+    pub jumlah_beli: f64,
+    pub satuan_beli: String,
+    pub nama_kemasan: Option<String>,
+    pub susut_persen: f64,
+    /// ISO 8601 (UTC)
+    pub diperbarui_pada: String,
+}
+
+impl From<&DataBahan> for BahanDto {
+    fn from(b: &DataBahan) -> Self {
+        Self {
+            id: b.id,
+            nama: b.nama.clone(),
+            kategori: b.kategori.clone(),
+            harga_beli: b.harga_beli,
+            jumlah_beli: angka(b.jumlah_beli),
+            satuan_beli: b.satuan_beli.clone(),
+            nama_kemasan: b.nama_kemasan.clone(),
+            susut_persen: angka(b.susut_persen),
+            diperbarui_pada: b.diperbarui_pada.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct InputBahanDto {
+    pub nama: String,
+    pub kategori: String,
+    pub harga_beli: i64,
+    pub jumlah_beli: f64,
+    pub satuan_beli: String,
+    #[serde(default)]
+    pub nama_kemasan: Option<String>,
+    #[serde(default)]
+    pub susut_persen: f64,
+}
+
+impl TryFrom<InputBahanDto> for InputBahan {
+    type Error = TakarError;
+    fn try_from(d: InputBahanDto) -> Hasil<Self> {
+        Ok(Self {
+            nama: d.nama,
+            kategori: d.kategori,
+            harga_beli: d.harga_beli,
+            jumlah_beli: dari_f64(d.jumlah_beli, "Jumlah beli")?,
+            satuan_beli: d.satuan_beli.parse()?,
+            nama_kemasan: d.nama_kemasan,
+            susut_persen: dari_f64(d.susut_persen, "Susut")?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RiwayatHargaDto {
+    pub id: i64,
+    pub harga_beli: i64,
+    pub jumlah_beli: f64,
+    pub satuan_beli: String,
+    pub tanggal: String,
+}
+
+impl From<&RiwayatHarga> for RiwayatHargaDto {
+    fn from(r: &RiwayatHarga) -> Self {
+        Self {
+            id: r.id,
+            harga_beli: r.harga_beli,
+            jumlah_beli: angka(r.jumlah_beli),
+            satuan_beli: r.satuan_beli.clone(),
+            tanggal: r.tanggal.clone(),
+        }
+    }
+}
+
+// ---------- Resep ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BiayaLainDto {
+    pub nama: String,
+    pub nominal: i64,
+    /// "PER_BATCH" atau "PER_PORSI"
+    pub basis: BasisBiaya,
+}
+
+impl From<&InputBiaya> for BiayaLainDto {
+    fn from(b: &InputBiaya) -> Self {
+        Self {
+            nama: b.nama.clone(),
+            nominal: b.nominal,
+            basis: b.basis,
+        }
+    }
+}
+
+impl From<BiayaLainDto> for InputBiaya {
+    fn from(d: BiayaLainDto) -> Self {
+        Self {
+            nama: d.nama,
+            nominal: d.nominal,
+            basis: d.basis,
+        }
+    }
+}
+
+/// Isi resep: tepat salah satu dari `bahan_id` / `sub_resep_id` terisi.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct InputItemDto {
+    #[serde(default)]
+    pub bahan_id: Option<i64>,
+    #[serde(default)]
+    pub sub_resep_id: Option<i64>,
+    pub jumlah: f64,
+    pub satuan: String,
+}
+
+impl TryFrom<InputItemDto> for InputItem {
+    type Error = TakarError;
+    fn try_from(d: InputItemDto) -> Hasil<Self> {
+        let komponen = match (d.bahan_id, d.sub_resep_id) {
+            (Some(b), None) => Komponen::Bahan(b),
+            (None, Some(s)) => Komponen::SubResep(s),
+            _ => {
+                return Err(TakarError::validasi(
+                    "Setiap baris resep harus berisi satu bahan atau satu sub-resep",
+                ))
+            }
+        };
+        Ok(Self {
+            komponen,
+            jumlah: dari_f64(d.jumlah, "Jumlah bahan")?,
+            satuan: d.satuan.parse()?,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct InputResepDto {
+    pub nama: String,
+    pub kategori: String,
+    pub hasil_jumlah: f64,
+    pub hasil_satuan: String,
+    #[serde(default)]
+    pub harga_jual: Option<i64>,
+    #[serde(default)]
+    pub catatan: Option<String>,
+    #[serde(default)]
+    pub item: Vec<InputItemDto>,
+    #[serde(default)]
+    pub biaya_lain: Vec<BiayaLainDto>,
+}
+
+impl TryFrom<InputResepDto> for InputResep {
+    type Error = TakarError;
+    fn try_from(d: InputResepDto) -> Hasil<Self> {
+        Ok(Self {
+            nama: d.nama,
+            kategori: d.kategori,
+            hasil_jumlah: dari_f64(d.hasil_jumlah, "Jumlah hasil")?,
+            hasil_satuan: d.hasil_satuan,
+            harga_jual: d.harga_jual,
+            catatan: d.catatan,
+            item: d
+                .item
+                .into_iter()
+                .map(InputItem::try_from)
+                .collect::<Hasil<_>>()?,
+            biaya_lain: d.biaya_lain.into_iter().map(InputBiaya::from).collect(),
+        })
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ItemResepDto {
+    pub bahan_id: Option<i64>,
+    pub sub_resep_id: Option<i64>,
+    /// Nama bahan atau sub-resep
+    pub nama: String,
+    pub jumlah: f64,
+    pub satuan: String,
+}
+
+impl From<&DataItem> for ItemResepDto {
+    fn from(i: &DataItem) -> Self {
+        Self {
+            bahan_id: i.bahan_id,
+            sub_resep_id: i.sub_resep_id,
+            nama: i.nama.clone(),
+            jumlah: angka(i.jumlah),
+            satuan: i.satuan.clone(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ResepDto {
+    pub id: i64,
+    pub nama: String,
+    pub kategori: String,
+    pub hasil_jumlah: f64,
+    pub hasil_satuan: String,
+    pub harga_jual: Option<i64>,
+    pub catatan: Option<String>,
+    pub diperbarui_pada: String,
+    pub item: Vec<ItemResepDto>,
+    pub biaya_lain: Vec<BiayaLainDto>,
+}
+
+impl From<&DataResep> for ResepDto {
+    fn from(r: &DataResep) -> Self {
+        Self {
+            id: r.info.id,
+            nama: r.info.nama.clone(),
+            kategori: r.info.kategori.clone(),
+            hasil_jumlah: angka(r.info.hasil_jumlah),
+            hasil_satuan: r.info.hasil_satuan.clone(),
+            harga_jual: r.info.harga_jual,
+            catatan: r.info.catatan.clone(),
+            diperbarui_pada: r.info.diperbarui_pada.clone(),
+            item: r.item.iter().map(ItemResepDto::from).collect(),
+            biaya_lain: r.biaya_lain.iter().map(BiayaLainDto::from).collect(),
+        }
+    }
+}
+
+/// Satu kartu di daftar resep.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RingkasanResepDto {
+    pub id: i64,
+    pub nama: String,
+    pub kategori: String,
+    pub hasil_jumlah: f64,
+    pub hasil_satuan: String,
+    pub harga_jual: Option<i64>,
+    /// `None` jika HPP gagal dihitung (lihat `galat`).
+    pub hpp_per_porsi: Option<i64>,
+    /// "AMAN", "TIPIS", "RUGI", atau "BELUM_ADA_HARGA"
+    pub status: StatusMargin,
+    pub galat: Option<String>,
+}
+
+// ---------- Kalkulasi ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct KomponenBiayaDto {
+    pub nama: String,
+    /// "BAHAN", "SUB_RESEP", "BIAYA_PER_BATCH", atau "BIAYA_PER_PORSI"
+    pub jenis: JenisKomponen,
+    /// Per batch untuk bahan/sub-resep/biaya per batch; per porsi untuk biaya per porsi.
+    pub biaya: i64,
+    pub per_porsi: i64,
+    pub persen_hpp: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct RincianHppDto {
+    pub total_bahan: i64,
+    pub biaya_per_batch: i64,
+    pub biaya_per_porsi: i64,
+    pub hpp_batch: i64,
+    pub hpp_per_porsi: i64,
+    pub komponen: Vec<KomponenBiayaDto>,
+}
+
+impl TryFrom<&RincianHpp> for RincianHppDto {
+    type Error = TakarError;
+    fn try_from(r: &RincianHpp) -> Hasil<Self> {
+        Ok(Self {
+            total_bahan: ke_rupiah(r.total_bahan)?,
+            biaya_per_batch: ke_rupiah(r.biaya_per_batch)?,
+            biaya_per_porsi: ke_rupiah(r.biaya_per_porsi)?,
+            hpp_batch: ke_rupiah(r.hpp_batch)?,
+            hpp_per_porsi: ke_rupiah(r.hpp_per_porsi)?,
+            komponen: r
+                .komponen
+                .iter()
+                .map(|k| {
+                    Ok(KomponenBiayaDto {
+                        nama: k.nama.clone(),
+                        jenis: k.jenis,
+                        biaya: ke_rupiah(k.biaya)?,
+                        per_porsi: ke_rupiah(k.per_porsi)?,
+                        persen_hpp: ke_persen(k.persen_hpp),
+                    })
+                })
+                .collect::<Hasil<_>>()?,
+        })
+    }
+}
+
+/// Hitung HPP resep yang sedang diedit (belum disimpan).
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct HitungDrafDto {
+    /// Isi jika sedang mengedit resep yang sudah ada.
+    #[serde(default)]
+    pub resep_id: Option<i64>,
+    pub resep: InputResepDto,
+}
