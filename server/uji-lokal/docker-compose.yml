@@ -1,0 +1,86 @@
+# Takar untuk UJI COBA di komputer sendiri (Docker Desktop), bisa dibuka dari internet
+# lewat Cloudflare Tunnel. Untuk VPS sungguhan pakai ../deploy/.
+#
+#   cd server/uji-lokal
+#   .\siapkan.ps1                              # sekali: buat .env berisi sandi acak
+#   docker compose up -d --build               # MySQL + server  → http://127.0.0.1:8090
+#   docker compose --profile cepat up -d       # + tunnel cepat (alamat acak *.trycloudflare.com)
+#   docker compose --profile tunnel up -d      # + tunnel tetap (domain sendiri, butuh TUNNEL_TOKEN)
+#
+# Data MySQL tersimpan di volume Docker "takar-uji_mysql-data" (aman walau container dihapus;
+# hilang hanya jika `docker compose down -v`).
+name: takar-uji
+
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: takar
+      MYSQL_USER: takar
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?jalankan .\siapkan.ps1 dulu}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?jalankan .\siapkan.ps1 dulu}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks: [dalam]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 5s
+      retries: 20
+
+  takar:
+    build: ..
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: mysql://takar:${MYSQL_PASSWORD}@mysql:3306/takar
+      # Lewat Cloudflare: IP pengguna dibaca dari CF-Connecting-IP.
+      TAKAR_PROXY: cloudflare
+      TAKAR_RESEND_KUNCI: ${TAKAR_RESEND_KUNCI:-}
+      TAKAR_EMAIL_DARI: ${TAKAR_EMAIL_DARI:-}
+      TAKAR_PENGELOLA: ${TAKAR_PENGELOLA:-}
+      TAKAR_KONTAK: ${TAKAR_KONTAK:-}
+    # Hanya bisa dibuka dari komputer ini (bukan dari jaringan Wi-Fi lain).
+    # 8090 supaya tidak bentrok dengan `cargo run` (8080).
+    ports:
+      - "127.0.0.1:8090:8080"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      dalam: {}
+      luar: {}
+
+  # Tunnel cepat: tanpa akun & domain. Alamatnya acak dan berganti tiap kali dinyalakan.
+  # Lihat alamatnya: docker compose logs cloudflared-cepat | Select-String trycloudflare
+  cloudflared-cepat:
+    image: cloudflare/cloudflared:latest
+    profiles: [cepat]
+    restart: unless-stopped
+    depends_on: [takar]
+    command: tunnel --no-autoupdate --url http://takar:8080
+    networks: [luar]
+
+  # Tunnel tetap dengan domain sendiri. Token dari Cloudflare Zero Trust → Networks →
+  # Tunnels; di tab "Public Hostname" arahkan domain ke service  http://takar:8080
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    profiles: [tunnel]
+    restart: unless-stopped
+    depends_on: [takar]
+    command: tunnel --no-autoupdate run
+    environment:
+      # Kosong = container berhenti dengan pesan error; isi dulu di .env.
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
+    networks: [luar]
+
+networks:
+  # MySQL hanya bisa dihubungi server Takar, tidak keluar internet.
+  dalam:
+    internal: true
+  luar: {}
+
+volumes:
+  mysql-data:

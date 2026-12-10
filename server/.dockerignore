@@ -2,3 +2,4 @@ target
 .env
 deploy
 db/setup_dev.sql
+uji-lokal
