@@ -200,10 +200,8 @@ class _Tombol extends StatelessWidget {
 }
 
 /// Baris "Alamat server" + dialog untuk menggantinya.
-class BarisAlamatServer extends ConsumerWidget {
-  const BarisAlamatServer({super.key});
-
-  Future<void> _ubah(BuildContext context, WidgetRef ref) async {
+/// Dialog ganti alamat server, lalu cek koneksinya.
+Future<void> ubahAlamatServer(BuildContext context, WidgetRef ref) async {
     final sekarang = ref.read(alamatServerProvider);
     final hasil = await showDialog<String>(
       context: context,
@@ -217,7 +215,10 @@ class BarisAlamatServer extends ConsumerWidget {
     } catch (e) {
       if (context.mounted) tampilkanPesan(context, pesanGalat(e), galat: true);
     }
-  }
+}
+
+class BarisAlamatServer extends ConsumerWidget {
+  const BarisAlamatServer({super.key});
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
@@ -228,7 +229,7 @@ class BarisAlamatServer extends ConsumerWidget {
         title: const Text('Alamat server'),
         subtitle: Text(alamat),
         trailing: const Icon(LucideIcons.chevronRight),
-        onTap: () => _ubah(context, ref),
+        onTap: () => ubahAlamatServer(context, ref),
       ),
     );
   }

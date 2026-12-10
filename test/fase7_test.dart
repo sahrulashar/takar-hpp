@@ -22,10 +22,7 @@ import 'package:takar/features/resep/resep_editor_page.dart';
 
 import 'fase5_test.dart' show pengaturan;
 
-Map<String, Object?> akunJson({
-  bool pro = false,
-  int jumlahResep = 2,
-}) => {
+Map<String, Object?> akunJson({bool pro = false, int jumlahResep = 2}) => {
   'email': 'ani@takar.id',
   'nama_usaha': 'Kue Bu Ani',
   'pro': pro,
@@ -82,23 +79,29 @@ class Server {
 
 const _belumMasuk = (
   401,
-  {'kode': 'BELUM_MASUK', 'pesan': 'Sesi kamu sudah berakhir. Silakan masuk lagi.'},
+  {
+    'kode': 'BELUM_MASUK',
+    'pesan': 'Sesi kamu sudah berakhir. Silakan masuk lagi.',
+  },
 );
 
-Widget aplikasi(Server server, TokenMemori token, {List<Override> lain = const []}) =>
-    ProviderScope(
-      retry: (_, _) => null,
-      overrides: [
-        server.repo,
-        penyimpanTokenProvider.overrideWithValue(token),
-        tokenAwalProvider.overrideWithValue(token.isi),
-        ...lain,
-      ],
-      child: Consumer(
-        builder: (_, ref, _) =>
-            MaterialApp.router(routerConfig: ref.watch(routerProvider)),
-      ),
-    );
+Widget aplikasi(
+  Server server,
+  TokenMemori token, {
+  List<Override> lain = const [],
+}) => ProviderScope(
+  retry: (_, _) => null,
+  overrides: [
+    server.repo,
+    penyimpanTokenProvider.overrideWithValue(token),
+    tokenAwalProvider.overrideWithValue(token.isi),
+    ...lain,
+  ],
+  child: Consumer(
+    builder: (_, ref, _) =>
+        MaterialApp.router(routerConfig: ref.watch(routerProvider)),
+  ),
+);
 
 Future<void> tunggu(WidgetTester tester) async {
   for (var i = 0; i < 10; i++) {
@@ -190,11 +193,17 @@ void main() {
     expect(keluar, 1);
 
     // Alamat internet tanpa https ditolak sebelum mengirim apa pun
-    final bocor = ApiClient(client: server.klien, alamat: 'http://api.takar.id', token: 't');
+    final bocor = ApiClient(
+      client: server.klien,
+      alamat: 'http://api.takar.id',
+      token: 't',
+    );
     final jumlah = server.masuk.length;
     await expectLater(
       bocor.get('/bahan'),
-      throwsA(isA<ApiException>().having((e) => e.kode, 'kode', 'ALAMAT_TIDAK_AMAN')),
+      throwsA(
+        isA<ApiException>().having((e) => e.kode, 'kode', 'ALAMAT_TIDAK_AMAN'),
+      ),
     );
     expect(server.masuk.length, jumlah);
   });
@@ -218,22 +227,79 @@ void main() {
     final token = TokenMemori();
     await tester.pumpWidget(aplikasi(server, token));
     await tunggu(tester);
-    expect(find.text('Masuk ke Takar'), findsOneWidget);
+    expect(find.text('Masuk ke akunmu'), findsOneWidget);
 
-    await tester.enterText(find.widgetWithText(TextFormField, 'Email'), 'ani@takar.id');
-    await tester.enterText(find.widgetWithText(TextFormField, 'Kata sandi'), 'rahasia123');
-    await tester.tap(find.widgetWithText(FilledButton, 'Masuk'));
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'nama@contoh.com'),
+      'ani@takar.id',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Kata sandimu'),
+      'rahasia123',
+    );
+    await tester.ensureVisible(find.text('Masuk'));
+    await tester.pump();
+    await tester.tap(find.text('Masuk'));
     await tunggu(tester);
 
     expect(token.isi, 'tok-baru');
-    expect(find.text('Masuk ke Takar'), findsNothing);
+    expect(find.text('Masuk ke akunmu'), findsNothing);
     final body = jsonDecode(server.masuk.first.body) as Map<String, dynamic>;
     expect(body, {'email': 'ani@takar.id', 'sandi': 'rahasia123'});
     // Permintaan berikutnya membawa token
     expect(server.masuk.last.headers['authorization'], 'Bearer tok-baru');
   });
 
-  testWidgets('sandi salah: pesan tampil, tetap di halaman masuk', (tester) async {
+  testWidgets('mode daftar: isian nama usaha & data terkirim ke /akun/daftar', (
+    tester,
+  ) async {
+    final server = Server({
+      'POST /akun/daftar': (201, {'token': 'tok-daftar', 'akun': akunJson()}),
+      'GET /pengaturan': (200, pengaturan()),
+    });
+    final token = TokenMemori();
+    await tester.pumpWidget(aplikasi(server, token));
+    await tunggu(tester);
+    await tester.ensureVisible(find.text('Belum punya akun? Daftar gratis'));
+    await tester.pump();
+    await tester.tap(find.text('Belum punya akun? Daftar gratis'));
+    await tunggu(tester);
+    expect(find.text('Buat akun baru'), findsOneWidget);
+
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'nama@contoh.com'),
+      'budi@takar.id',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Minimal 8 karakter'),
+      'pendek',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'mis. Kue Bu Ani'),
+      'Warung Budi',
+    );
+    await tester.ensureVisible(find.text('Buat akun'));
+    await tester.tap(find.text('Buat akun'));
+    await tunggu(tester);
+    // Sandi terlalu pendek: ditolak di HP, tidak ada yang dikirim
+    expect(find.text('Minimal 8 karakter'), findsWidgets);
+    expect(server.masuk, isEmpty);
+
+    await tester.enterText(find.byType(TextFormField).at(1), 'rahasia123');
+    await tester.ensureVisible(find.text('Buat akun'));
+    await tester.tap(find.text('Buat akun'));
+    await tunggu(tester);
+    expect(jsonDecode(server.masuk.first.body), {
+      'email': 'budi@takar.id',
+      'sandi': 'rahasia123',
+      'nama_usaha': 'Warung Budi',
+    });
+    expect(token.isi, 'tok-daftar');
+  });
+
+  testWidgets('sandi salah: pesan tampil, tetap di halaman masuk', (
+    tester,
+  ) async {
     final server = Server({
       'POST /akun/masuk': (
         401,
@@ -243,28 +309,39 @@ void main() {
     final token = TokenMemori();
     await tester.pumpWidget(aplikasi(server, token));
     await tunggu(tester);
-    await tester.enterText(find.widgetWithText(TextFormField, 'Email'), 'ani@takar.id');
-    await tester.enterText(find.widgetWithText(TextFormField, 'Kata sandi'), 'salah');
-    await tester.tap(find.widgetWithText(FilledButton, 'Masuk'));
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'nama@contoh.com'),
+      'ani@takar.id',
+    );
+    await tester.enterText(
+      find.widgetWithText(TextFormField, 'Kata sandimu'),
+      'salah',
+    );
+    await tester.ensureVisible(find.text('Masuk'));
+    await tester.pump();
+    await tester.tap(find.text('Masuk'));
     await tunggu(tester);
     expect(find.text('Email atau kata sandi salah'), findsOneWidget);
-    expect(find.text('Masuk ke Takar'), findsOneWidget);
+    expect(find.text('Masuk ke akunmu'), findsOneWidget);
     expect(token.isi, isNull);
   });
 
-  testWidgets('sesi dicabut server → token dihapus & kembali ke halaman masuk', (
+  testWidgets(
+    'sesi dicabut server → token dihapus & kembali ke halaman masuk',
+    (tester) async {
+      final server = Server({'GET /pengaturan': _belumMasuk});
+      final token = TokenMemori()..isi = 'tok-lama';
+      await tester.pumpWidget(aplikasi(server, token));
+      await tunggu(tester);
+      expect(server.masuk.first.headers['authorization'], 'Bearer tok-lama');
+      expect(token.isi, isNull);
+      expect(find.text('Masuk ke akunmu'), findsOneWidget);
+    },
+  );
+
+  testWidgets('resep ke-6 di paket gratis: editor diganti ajakan Pro', (
     tester,
   ) async {
-    final server = Server({'GET /pengaturan': _belumMasuk});
-    final token = TokenMemori()..isi = 'tok-lama';
-    await tester.pumpWidget(aplikasi(server, token));
-    await tunggu(tester);
-    expect(server.masuk.first.headers['authorization'], 'Bearer tok-lama');
-    expect(token.isi, isNull);
-    expect(find.text('Masuk ke Takar'), findsOneWidget);
-  });
-
-  testWidgets('resep ke-6 di paket gratis: editor diganti ajakan Pro', (tester) async {
     final server = Server({'GET /akun': (200, akunJson(jumlahResep: 5))});
     await tester.pumpWidget(
       ProviderScope(
@@ -279,31 +356,35 @@ void main() {
   });
 
   group('ekspor PDF', () {
-    Widget tombol(Server server, List<(Uint8List, String)> dibagikan) => ProviderScope(
-      retry: (_, _) => null,
-      overrides: [
-        server.repo,
-        tokenAwalProvider.overrideWithValue('t'),
-        bagikanPdfProvider.overrideWithValue(
-          (isi, nama) async => dibagikan.add((isi, nama)),
-        ),
-      ],
-      child: MaterialApp(
-        home: Scaffold(
-          body: Consumer(
-            builder: (context, ref, _) {
-              ref.watch(akunProvider);
-              return TextButton(
-                onPressed: () => eksporPdf(context, ref, 7, 'Nastar Keju (500g)'),
-                child: const Text('PDF'),
-              );
-            },
+    Widget tombol(Server server, List<(Uint8List, String)> dibagikan) =>
+        ProviderScope(
+          retry: (_, _) => null,
+          overrides: [
+            server.repo,
+            tokenAwalProvider.overrideWithValue('t'),
+            bagikanPdfProvider.overrideWithValue(
+              (isi, nama) async => dibagikan.add((isi, nama)),
+            ),
+          ],
+          child: MaterialApp(
+            home: Scaffold(
+              body: Consumer(
+                builder: (context, ref, _) {
+                  ref.watch(akunProvider);
+                  return TextButton(
+                    onPressed: () =>
+                        eksporPdf(context, ref, 7, 'Nastar Keju (500g)'),
+                    child: const Text('PDF'),
+                  );
+                },
+              ),
+            ),
           ),
-        ),
-      ),
-    );
+        );
 
-    testWidgets('akun gratis → ditawari Pro, PDF tidak diminta', (tester) async {
+    testWidgets('akun gratis → ditawari Pro, PDF tidak diminta', (
+      tester,
+    ) async {
       final server = Server({'GET /akun': (200, akunJson())});
       final dibagikan = <(Uint8List, String)>[];
       await tester.pumpWidget(tombol(server, dibagikan));
@@ -331,64 +412,74 @@ void main() {
     });
   });
 
-  test('pembelian Google Play diverifikasi server dulu, baru diselesaikan', () async {
-    final server = Server({
-      'POST /langganan/google': (200, akunJson(pro: true)),
-    });
-    final toko = TokoTiruan();
-    final c = ProviderContainer(
-      overrides: [
-        server.repo,
-        tokenAwalProvider.overrideWithValue('t'),
-        tokoLanggananProvider.overrideWithValue(toko),
-      ],
-    );
-    addTearDown(c.dispose);
-    c.listen(pengelolaLanggananProvider, (_, _) {});
+  test(
+    'pembelian Google Play diverifikasi server dulu, baru diselesaikan',
+    () async {
+      final server = Server({
+        'POST /langganan/google': (200, akunJson(pro: true)),
+      });
+      final toko = TokoTiruan();
+      final c = ProviderContainer(
+        overrides: [
+          server.repo,
+          tokenAwalProvider.overrideWithValue('t'),
+          tokoLanggananProvider.overrideWithValue(toko),
+        ],
+      );
+      addTearDown(c.dispose);
+      c.listen(pengelolaLanggananProvider, (_, _) {});
 
-    toko.aliran.add([
-      const PembelianMasuk(
-        produkId: idProdukPro,
-        token: 'token-sah',
-        status: StatusBeli.berhasil,
-        perluDiselesaikan: true,
-      ),
-    ]);
-    await pumpEventQueue();
-    final kirim = server.masuk.single;
-    expect(kirim.url.path, '/api/langganan/google');
-    expect(jsonDecode(kirim.body), {
-      'produk_id': idProdukPro,
-      'token_pembelian': 'token-sah',
-    });
-    expect(toko.selesai, ['token-sah']);
-    expect(c.read(pengelolaLanggananProvider).galat, isFalse);
+      toko.aliran.add([
+        const PembelianMasuk(
+          produkId: idProdukPro,
+          token: 'token-sah',
+          status: StatusBeli.berhasil,
+          perluDiselesaikan: true,
+        ),
+      ]);
+      await pumpEventQueue();
+      final kirim = server.masuk.single;
+      expect(kirim.url.path, '/api/langganan/google');
+      expect(jsonDecode(kirim.body), {
+        'produk_id': idProdukPro,
+        'token_pembelian': 'token-sah',
+      });
+      expect(toko.selesai, ['token-sah']);
+      expect(c.read(pengelolaLanggananProvider).galat, isFalse);
 
-    // Ditolak server (mis. milik akun lain) → TIDAK diselesaikan/acknowledge
-    server.balasan['POST /langganan/google'] = (
-      422,
-      {'kode': 'PEMBELIAN_TIDAK_SAH', 'pesan': 'Pembelian ini bukan milik akun yang sedang masuk'},
-    );
-    toko.aliran.add([
-      const PembelianMasuk(
-        produkId: idProdukPro,
-        token: 'token-orang',
-        status: StatusBeli.berhasil,
-        perluDiselesaikan: true,
-      ),
-    ]);
-    await pumpEventQueue();
-    expect(toko.selesai, ['token-sah']);
-    final k = c.read(pengelolaLanggananProvider);
-    expect(k.galat, isTrue);
-    expect(k.pesan, contains('bukan milik'));
+      // Ditolak server (mis. milik akun lain) → TIDAK diselesaikan/acknowledge
+      server.balasan['POST /langganan/google'] = (
+        422,
+        {
+          'kode': 'PEMBELIAN_TIDAK_SAH',
+          'pesan': 'Pembelian ini bukan milik akun yang sedang masuk',
+        },
+      );
+      toko.aliran.add([
+        const PembelianMasuk(
+          produkId: idProdukPro,
+          token: 'token-orang',
+          status: StatusBeli.berhasil,
+          perluDiselesaikan: true,
+        ),
+      ]);
+      await pumpEventQueue();
+      expect(toko.selesai, ['token-sah']);
+      final k = c.read(pengelolaLanggananProvider);
+      expect(k.galat, isTrue);
+      expect(k.pesan, contains('bukan milik'));
 
-    // Produk lain diabaikan
-    final sebelum = server.masuk.length;
-    toko.aliran.add([
-      const PembelianMasuk(produkId: 'lain', token: 'x', status: StatusBeli.berhasil),
-    ]);
-    await pumpEventQueue();
-    expect(server.masuk.length, sebelum);
-  });
+      // Produk lain diabaikan
+      final sebelum = server.masuk.length;
+      toko.aliran.add([
+        const PembelianMasuk(
+          produkId: 'lain',
+          token: 'x',
+          status: StatusBeli.berhasil,
+        ),
+      ]);
+      await pumpEventQueue();
+      expect(server.masuk.length, sebelum);
+    },
+  );
 }
