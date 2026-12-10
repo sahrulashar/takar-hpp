@@ -1,4 +1,5 @@
 import 'dart:math' as math;
+import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart';
 import 'package:google_fonts/google_fonts.dart';
@@ -291,11 +292,11 @@ class PatternBackground extends StatelessWidget {
                 child: Stack(
                   clipBehavior: Clip.hardEdge,
                   children: [
-                    const Positioned.fill(
+                    Positioned.fill(
                       child: CustomPaint(
-                        painter: _PolaTitik(),
-                        isComplex: true,
-                        willChange: false,
+                        painter: _PolaTitik(
+                          MediaQuery.devicePixelRatioOf(context),
+                        ),
                       ),
                     ),
                     Positioned(
@@ -370,22 +371,57 @@ class _IkonRaksasa extends StatelessWidget {
   );
 }
 
+/// Pola titik latar. Satu ubin 18×18 berisi satu titik dibuat sekali, lalu
+/// diulang lewat [ImageShader]: satu gambar per frame, bukan ~1.000 lingkaran.
+/// Impeller (dipakai di Android) tidak menyimpan hasil gambar seperti Skia,
+/// jadi tanpa ini setiap frame scroll menggambar ulang semua titik.
 class _PolaTitik extends CustomPainter {
-  const _PolaTitik();
+  const _PolaTitik(this.rasio);
 
-  @override
-  void paint(Canvas canvas, Size size) {
-    final cat = Paint()..color = AppColors.dot;
-    const jarak = 18.0;
-    for (var y = jarak / 2; y < size.height; y += jarak) {
-      for (var x = jarak / 2; x < size.width; x += jarak) {
-        canvas.drawCircle(Offset(x, y), 1.2, cat);
-      }
-    }
+  /// devicePixelRatio, supaya ubinnya setajam layar.
+  final double rasio;
+
+  static const _jarak = 18.0;
+  static ui.Image? _ubin;
+  static double _rasioUbin = 0;
+
+  static ui.Image _ambilUbin(double rasio) {
+    final ada = _ubin;
+    if (ada != null && _rasioUbin == rasio) return ada;
+    final sisi = (_jarak * rasio).round();
+    final perekam = ui.PictureRecorder();
+    final kanvas = Canvas(perekam)..scale(sisi / _jarak);
+    kanvas.drawCircle(
+      const Offset(_jarak / 2, _jarak / 2),
+      1.2,
+      Paint()..color = AppColors.dot,
+    );
+    final gambar = perekam.endRecording();
+    _ubin = gambar.toImageSync(sisi, sisi);
+    gambar.dispose();
+    _rasioUbin = rasio;
+    return _ubin!;
   }
 
   @override
-  bool shouldRepaint(covariant CustomPainter oldDelegate) => false;
+  void paint(Canvas canvas, Size size) {
+    final ubin = _ambilUbin(rasio);
+    final skala = _jarak / ubin.width;
+    canvas.drawRect(
+      Offset.zero & size,
+      Paint()
+        ..shader = ImageShader(
+          ubin,
+          TileMode.repeated,
+          TileMode.repeated,
+          Matrix4.diagonal3Values(skala, skala, 1).storage,
+          filterQuality: FilterQuality.low,
+        ),
+    );
+  }
+
+  @override
+  bool shouldRepaint(_PolaTitik lama) => lama.rasio != rasio;
 }
 
 /// Angka yang "bergulir" dari nilai lama ke nilai baru.
