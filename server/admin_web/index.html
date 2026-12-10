@@ -2,132 +2,217 @@
 <html lang="id">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="robots" content="noindex, nofollow">
+  <meta name="theme-color" content="#121412">
   <title>Takar Admin</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='18' fill='%23cff465'/%3E%3Ctext x='32' y='44' font-family='Arial' font-weight='900' font-size='34' text-anchor='middle' fill='%23121412'%3ET%3C/text%3E%3C/svg%3E">
   <link rel="stylesheet" href="/admin/admin.css">
   <script src="/admin/admin.js" defer></script>
 </head>
 <body>
-  <!-- Masuk -->
-  <main id="layar-masuk" class="masuk" hidden>
-    <section class="kartu-masuk">
-      <div class="logo"><span class="logo-ikon">T</span> Takar <span class="label-admin">Admin</span></div>
-      <h1>Masuk sebagai admin</h1>
-      <p class="redup">Pakai akun Takar yang sudah dijadikan admin lewat perintah server.</p>
-      <form id="form-masuk" autocomplete="on">
-        <label>Email
-          <input id="masuk-email" type="email" autocomplete="username" required maxlength="254" placeholder="nama@contoh.com">
-        </label>
-        <label>Kata sandi
-          <input id="masuk-sandi" type="password" autocomplete="current-password" required maxlength="128">
-        </label>
-        <button type="submit" class="tombol utama" id="tombol-masuk">Masuk</button>
-        <p id="masuk-galat" class="galat" role="alert"></p>
-      </form>
-    </section>
-  </main>
+  <!-- ============ Masuk & kode 2FA (layar gelap, seperti halaman masuk aplikasi) ============ -->
+  <div id="layar-gerbang" class="gerbang" hidden>
+    <div class="gerbang-hias" aria-hidden="true">
+      <span class="ubin ubin-1" data-ikon="cookie"></span>
+      <span class="ubin ubin-2" data-ikon="coffee"></span>
+      <span class="ubin ubin-3" data-ikon="chart"></span>
+      <span class="ubin ubin-4" data-ikon="sparkles"></span>
+    </div>
 
-  <!-- Kode 2FA -->
-  <main id="layar-kode" class="masuk" hidden>
-    <section class="kartu-masuk">
-      <div class="logo"><span class="logo-ikon">T</span> Takar <span class="label-admin">Admin</span></div>
-      <h1>Kode 2FA</h1>
-      <p class="redup" id="kode-keterangan">Masukkan kode 6 angka dari aplikasi authenticator.</p>
-      <form id="form-kode" autocomplete="off">
-        <label>Kode
-          <input id="kode-2fa" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
-        </label>
-        <button type="submit" class="tombol utama" id="tombol-kode">Lanjut</button>
-        <button type="button" class="tombol garis" id="kode-keluar">Keluar</button>
-        <p id="kode-galat" class="galat" role="alert"></p>
-      </form>
-    </section>
-  </main>
-
-  <!-- Utama -->
-  <div id="layar-utama" hidden>
-    <header class="atas">
-      <div class="logo"><span class="logo-ikon">T</span> Takar <span class="label-admin">Admin</span></div>
-      <div class="atas-kanan">
-        <span id="email-admin" class="redup"></span>
-        <button id="tombol-keluar" class="tombol garis kecil" type="button">Keluar</button>
+    <main class="gerbang-isi">
+      <div class="merek merek-terang">
+        <span class="merek-ikon">T</span>
+        <span>Takar</span>
+        <span class="merek-label">Admin</span>
       </div>
-    </header>
 
-    <main class="isi">
-      <section id="ringkasan" class="ringkasan" aria-label="Ringkasan"></section>
-
-      <nav class="tab" role="tablist">
-        <button type="button" role="tab" data-tab="pengguna" class="aktif">Pengguna</button>
-        <button type="button" role="tab" data-tab="galat">Galat</button>
-        <button type="button" role="tab" data-tab="jejak">Jejak admin</button>
-      </nav>
-
-      <section id="panel-pengguna" class="panel">
-        <div class="baris-alat">
-          <input id="cari" type="search" placeholder="Cari email atau nama usaha" maxlength="100" aria-label="Cari pengguna">
-          <button id="segarkan-pengguna" class="tombol garis" type="button">Muat ulang</button>
-        </div>
-        <div class="tabel-bungkus">
-          <table class="tabel">
-            <thead>
-              <tr><th>Email</th><th>Usaha</th><th>Paket</th><th>Isi</th><th>Daftar</th><th>Terakhir masuk</th></tr>
-            </thead>
-            <tbody id="daftar-pengguna"></tbody>
-          </table>
-        </div>
-        <p id="pengguna-kosong" class="kosong" hidden>Tidak ada pengguna yang cocok.</p>
-        <button id="muat-lagi" class="tombol garis" type="button" hidden>Tampilkan lebih banyak</button>
+      <section id="layar-masuk" class="kartu-gerbang" hidden>
+        <h1>Masuk sebagai admin</h1>
+        <p class="redup">Pakai akun Takar yang sudah dijadikan admin lewat perintah server.</p>
+        <form id="form-masuk" autocomplete="on">
+          <label class="isian">
+            <span>Email</span>
+            <input id="masuk-email" type="email" autocomplete="username" required maxlength="254" placeholder="nama@contoh.com">
+          </label>
+          <label class="isian">
+            <span>Kata sandi</span>
+            <input id="masuk-sandi" type="password" autocomplete="current-password" required maxlength="128" placeholder="••••••••">
+          </label>
+          <p id="masuk-galat" class="galat" role="alert"></p>
+          <button type="submit" class="tombol utama besar" id="tombol-masuk">Masuk</button>
+        </form>
       </section>
 
-      <section id="panel-galat" class="panel" hidden>
-        <div class="baris-alat">
-          <select id="saring-galat" aria-label="Sumber galat">
-            <option value="">Semua sumber</option>
-            <option value="APP">Aplikasi (crash HP)</option>
-            <option value="SERVER">Server (5xx)</option>
-          </select>
-          <button id="segarkan-galat" class="tombol garis" type="button">Muat ulang</button>
-          <span class="dorong"></span>
-          <button id="kosongkan-galat" class="tombol bahaya" type="button">Kosongkan laporan</button>
-        </div>
-        <div id="daftar-galat" class="daftar-galat"></div>
-        <p id="galat-kosong" class="kosong" hidden>Belum ada laporan galat.</p>
-      </section>
-
-      <section id="panel-jejak" class="panel" hidden>
-        <div class="baris-alat">
-          <button id="segarkan-jejak" class="tombol garis" type="button">Muat ulang</button>
-        </div>
-        <div class="tabel-bungkus">
-          <table class="tabel">
-            <thead><tr><th>Waktu</th><th>Tindakan</th><th>Pengguna</th><th>Oleh</th></tr></thead>
-            <tbody id="daftar-jejak"></tbody>
-          </table>
-        </div>
-        <p id="jejak-kosong" class="kosong" hidden>Belum ada tindakan admin.</p>
+      <section id="layar-kode" class="kartu-gerbang" hidden>
+        <div class="tile-besar tile-lime" data-ikon="shield"></div>
+        <h1>Verifikasi 2 langkah</h1>
+        <p class="redup" id="kode-keterangan">Masukkan kode 6 angka dari aplikasi authenticator.</p>
+        <form id="form-kode" autocomplete="off">
+          <label class="isian">
+            <span>Kode</span>
+            <input id="kode-2fa" class="input-kode" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required placeholder="000000">
+          </label>
+          <p id="kode-galat" class="galat" role="alert"></p>
+          <button type="submit" class="tombol utama besar" id="tombol-kode">Lanjut</button>
+          <button type="button" class="tombol hantu" id="kode-keluar">Keluar</button>
+        </form>
       </section>
     </main>
   </div>
 
-  <!-- Rincian pengguna -->
-  <dialog id="dialog-pengguna" class="dialog">
+  <!-- ============ Utama ============ -->
+  <div id="layar-utama" class="aplikasi" hidden>
+    <aside class="samping" aria-label="Menu admin">
+      <div class="merek merek-terang">
+        <span class="merek-ikon">T</span>
+        <span>Takar</span>
+        <span class="merek-label">Admin</span>
+      </div>
+      <nav class="menu" aria-label="Menu">
+        <button type="button" class="menu-item aktif" data-tab="pengguna" aria-current="page">
+          <span data-ikon="users"></span><span class="menu-teks">Pengguna</span>
+        </button>
+        <button type="button" class="menu-item" data-tab="galat">
+          <span data-ikon="bug"></span><span class="menu-teks">Galat</span>
+          <span class="menu-jumlah" id="jumlah-galat" hidden></span>
+        </button>
+        <button type="button" class="menu-item" data-tab="jejak">
+          <span data-ikon="history"></span><span class="menu-teks">Jejak admin</span>
+        </button>
+      </nav>
+      <div class="samping-bawah">
+        <div class="profil">
+          <span class="avatar" id="avatar-admin">A</span>
+          <div class="profil-teks">
+            <span class="profil-peran">Admin</span>
+            <span id="email-admin" class="profil-email"></span>
+          </div>
+        </div>
+        <button id="tombol-keluar" class="tombol hantu kecil penuh" type="button">
+          <span data-ikon="logout"></span> Keluar
+        </button>
+      </div>
+    </aside>
+
+    <main class="isi" id="isi">
+      <header class="kepala">
+        <div>
+          <p class="sapaan" id="sapaan">Halo</p>
+          <h1 id="judul-halaman">Pengguna</h1>
+        </div>
+        <button id="tombol-keluar-hp" class="tombol-ikon" type="button" aria-label="Keluar">
+          <span data-ikon="logout"></span>
+        </button>
+      </header>
+
+      <!-- Pengguna -->
+      <section id="panel-pengguna" class="panel">
+        <section id="ringkasan" class="ringkasan" aria-label="Ringkasan" aria-busy="true"></section>
+
+        <div class="baris-alat">
+          <label class="cari">
+            <span data-ikon="search"></span>
+            <input id="cari" type="search" placeholder="Cari email atau nama usaha" maxlength="100" aria-label="Cari pengguna">
+          </label>
+          <button id="segarkan-pengguna" class="tombol garis" type="button">
+            <span data-ikon="refresh"></span><span class="teks-tombol">Muat ulang</span>
+          </button>
+        </div>
+
+        <div class="kartu daftar-pengguna">
+          <div class="baris-kepala" aria-hidden="true">
+            <span>Pengguna</span><span>Paket</span><span>Isi</span><span>Daftar</span><span>Terakhir masuk</span>
+          </div>
+          <ul id="daftar-pengguna" class="daftar" aria-label="Daftar pengguna"></ul>
+          <div id="pengguna-kosong" class="kosong" hidden>
+            <span class="tile-besar tile-netral" data-ikon="search"></span>
+            <p>Tidak ada pengguna yang cocok.</p>
+          </div>
+        </div>
+        <button id="muat-lagi" class="tombol garis tengah" type="button" hidden>Tampilkan lebih banyak</button>
+      </section>
+
+      <!-- Galat -->
+      <section id="panel-galat" class="panel" hidden>
+        <div class="baris-alat">
+          <div class="saklar" role="radiogroup" aria-label="Sumber galat" id="saring-galat">
+            <button type="button" role="radio" data-sumber="" aria-checked="true" class="aktif">Semua</button>
+            <button type="button" role="radio" data-sumber="APP" aria-checked="false">Aplikasi</button>
+            <button type="button" role="radio" data-sumber="SERVER" aria-checked="false">Server</button>
+          </div>
+          <span class="dorong"></span>
+          <button id="segarkan-galat" class="tombol garis" type="button">
+            <span data-ikon="refresh"></span><span class="teks-tombol">Muat ulang</span>
+          </button>
+          <button id="kosongkan-galat" class="tombol bahaya" type="button">
+            <span data-ikon="trash"></span><span class="teks-tombol">Kosongkan</span>
+          </button>
+        </div>
+        <div id="daftar-galat" class="daftar-galat"></div>
+        <div id="galat-kosong" class="kosong kartu" hidden>
+          <span class="tile-besar tile-lime" data-ikon="check"></span>
+          <p>Belum ada laporan galat. Aman!</p>
+        </div>
+      </section>
+
+      <!-- Jejak -->
+      <section id="panel-jejak" class="panel" hidden>
+        <div class="baris-alat">
+          <p class="redup kecil">Setiap tindakan admin tercatat di sini.</p>
+          <span class="dorong"></span>
+          <button id="segarkan-jejak" class="tombol garis" type="button">
+            <span data-ikon="refresh"></span><span class="teks-tombol">Muat ulang</span>
+          </button>
+        </div>
+        <ol id="daftar-jejak" class="kartu linimasa" aria-label="Jejak admin"></ol>
+        <div id="jejak-kosong" class="kosong kartu" hidden>
+          <span class="tile-besar tile-netral" data-ikon="history"></span>
+          <p>Belum ada tindakan admin.</p>
+        </div>
+      </section>
+    </main>
+
+    <!-- Navigasi bawah melayang (layar HP), sama seperti di aplikasi -->
+    <nav class="nav-melayang" aria-label="Menu">
+      <button type="button" class="nav-item aktif" data-tab="pengguna" aria-label="Pengguna"><span data-ikon="users"></span><span>Pengguna</span></button>
+      <button type="button" class="nav-item" data-tab="galat" aria-label="Galat"><span data-ikon="bug"></span><span>Galat</span></button>
+      <button type="button" class="nav-item" data-tab="jejak" aria-label="Jejak admin"><span data-ikon="history"></span><span>Jejak</span></button>
+    </nav>
+  </div>
+
+  <!-- ============ Rincian pengguna ============ -->
+  <dialog id="dialog-pengguna" class="dialog" aria-labelledby="dp-email">
     <div class="dialog-kepala">
-      <h2 id="dp-email"></h2>
-      <button type="button" class="tutup" id="dp-tutup" aria-label="Tutup">×</button>
+      <span class="avatar besar" id="dp-avatar"></span>
+      <div class="dialog-judul">
+        <h2 id="dp-email"></h2>
+        <div id="dp-lencana" class="lencana-baris"></div>
+      </div>
+      <button type="button" class="tombol-ikon" id="dp-tutup" aria-label="Tutup"><span data-ikon="x"></span></button>
     </div>
-    <div id="dp-lencana" class="lencana-baris"></div>
     <dl id="dp-rincian" class="rincian"></dl>
+    <p class="judul-bagian">Tindakan</p>
     <div class="aksi">
-      <button type="button" class="tombol utama" data-aksi="pro30">Beri Pro 30 hari</button>
-      <button type="button" class="tombol garis" data-aksi="pro365">Beri Pro 1 tahun</button>
-      <button type="button" class="tombol bahaya" data-aksi="cabut">Cabut Pro</button>
-      <button type="button" class="tombol garis" data-aksi="reset">Kirim kode reset sandi</button>
-      <button type="button" class="tombol bahaya" data-aksi="keluarkan">Keluarkan dari semua HP</button>
+      <button type="button" class="tombol utama" data-aksi="pro30"><span data-ikon="crown"></span>Pro 30 hari</button>
+      <button type="button" class="tombol gelap" data-aksi="pro365"><span data-ikon="crown"></span>Pro 1 tahun</button>
+      <button type="button" class="tombol garis" data-aksi="reset"><span data-ikon="key"></span>Kirim kode reset sandi</button>
+      <button type="button" class="tombol bahaya" data-aksi="keluarkan"><span data-ikon="logout"></span>Keluarkan dari semua HP</button>
+      <button type="button" class="tombol bahaya" data-aksi="cabut"><span data-ikon="x"></span>Cabut Pro</button>
     </div>
   </dialog>
 
-  <div id="pesan" class="pesan" role="status" hidden></div>
+  <!-- ============ Konfirmasi (pengganti confirm() bawaan browser) ============ -->
+  <dialog id="dialog-konfirmasi" class="dialog ringkas" aria-labelledby="dk-judul">
+    <span class="tile-besar tile-merah" data-ikon="alert"></span>
+    <h2 id="dk-judul"></h2>
+    <p id="dk-isi" class="redup"></p>
+    <div class="aksi dua">
+      <button type="button" class="tombol garis" id="dk-batal">Batal</button>
+      <button type="button" class="tombol bahaya-penuh" id="dk-ya">Ya, lanjutkan</button>
+    </div>
+  </dialog>
+
+  <div id="pesan" class="pesan" role="status" aria-live="polite" hidden></div>
 </body>
 </html>

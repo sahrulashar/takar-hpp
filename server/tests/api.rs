@@ -1778,6 +1778,7 @@ async fn web_admin_disajikan_dengan_csp_ketat(pool: MySqlPool) {
         ("/admin/", "text/html", "admin.js"),
         ("/admin/admin.js", "text/javascript", "/admin/pengguna"),
         ("/admin/admin.css", "text/css", "--lime"),
+        ("/admin/admin.css", "text/css", "nav-melayang"),
     ] {
         let resp = app
             .clone()
@@ -1792,6 +1793,7 @@ async fn web_admin_disajikan_dengan_csp_ketat(pool: MySqlPool) {
         assert!(!csp.contains("unsafe-inline"));
         assert_eq!(h["x-frame-options"], "DENY");
         assert_eq!(h["x-robots-tag"], "noindex, nofollow");
+        assert_eq!(h["strict-transport-security"], "max-age=31536000");
         let body = resp.into_body().collect().await.unwrap().to_bytes();
         let teks = String::from_utf8(body.to_vec()).unwrap();
         assert!(teks.contains(isi), "{uri}");

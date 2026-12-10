@@ -217,6 +217,13 @@ pub fn router(state: StateApp) -> Router {
             header::REFERRER_POLICY,
             HeaderValue::from_static("no-referrer"),
         ))
+        // Browser wajib HTTPS untuk domain ini selama setahun. Lewat Cloudflare Tunnel
+        // tidak ada Caddy yang menambahkannya. Diabaikan browser jika diakses lewat http
+        // (server di PC / jaringan lokal), jadi aman dipasang selalu.
+        .layer(SetResponseHeaderLayer::if_not_present(
+            header::STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000"),
+        ))
         .layer(TimeoutLayer::with_status_code(
             StatusCode::REQUEST_TIMEOUT,
             Duration::from_secs(30),
