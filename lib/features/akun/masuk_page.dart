@@ -158,7 +158,7 @@ class _MasukPageState extends ConsumerState<MasukPage> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
-                    _Hero(gerak: gerak),
+                    RepaintBoundary(child: _Hero(gerak: gerak)),
                     Expanded(child: _lembar(context, gerak)),
                   ],
                 ),
@@ -603,7 +603,8 @@ class _IkonMelayang extends StatelessWidget {
       ),
     );
     if (!gerak) return ubin;
-    return ubin
+    // Gambar ubin (dengan bayangan blur) disimpan; animasi hanya menggeser lapisannya.
+    return RepaintBoundary(child: ubin)
         .animate(onPlay: (c) => c.repeat(reverse: true))
         .moveY(
           begin: 0,

@@ -69,24 +69,30 @@ class _Isi extends StatelessWidget {
     ];
     final jeda = AppMotion.of(context, const Duration(milliseconds: 40));
     final durasi = AppMotion.of(context, AppMotion.base);
-    return ListView(
+    // Column (bukan ListView): blok sedikit, dibangun sekali, sehingga animasi
+    // masuknya tidak terputar ulang (dan berkedip) setiap kali di-scroll.
+    return SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
       // Ruang bawah untuk navigasi.
       padding: EdgeInsets.fromLTRB(20, 20, 20, 24 + ruangBawah(context)),
-      children: [
-        for (final (i, b) in blok.indexed)
-          Padding(
-            padding: EdgeInsets.only(top: i == 0 ? 0 : 18),
-            child: b
-                .animate(delay: jeda * i.clamp(0, 8))
-                .fadeIn(duration: durasi, curve: AppMotion.baseCurve)
-                .slideY(
-                  begin: 0.08,
-                  end: 0,
-                  duration: durasi,
-                  curve: AppMotion.baseCurve,
-                ),
-          ),
-      ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (i, b) in blok.indexed)
+            Padding(
+              padding: EdgeInsets.only(top: i == 0 ? 0 : 18),
+              child: b
+                  .animate(delay: jeda * i.clamp(0, 8))
+                  .fadeIn(duration: durasi, curve: AppMotion.baseCurve)
+                  .slideY(
+                    begin: 0.08,
+                    end: 0,
+                    duration: durasi,
+                    curve: AppMotion.baseCurve,
+                  ),
+            ),
+        ],
+      ),
     );
   }
 }

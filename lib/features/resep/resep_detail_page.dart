@@ -339,23 +339,29 @@ class _Isi extends ConsumerWidget {
 
     final jeda = AppMotion.of(context, const Duration(milliseconds: 40));
     final durasi = AppMotion.of(context, AppMotion.base);
-    return ListView(
+    // Column (bukan ListView): animasi masuk tiap blok hanya diputar sekali,
+    // tidak terulang setiap kali blok keluar-masuk layar saat di-scroll.
+    return SingleChildScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
       padding: padding,
-      children: [
-        for (final (i, b) in blok.indexed)
-          Padding(
-            padding: EdgeInsets.only(top: i == 0 ? 0 : 16),
-            child: b
-                .animate(delay: jeda * i)
-                .fadeIn(duration: durasi)
-                .slideY(
-                  begin: 0.04,
-                  end: 0,
-                  duration: durasi,
-                  curve: AppMotion.baseCurve,
-                ),
-          ),
-      ],
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          for (final (i, b) in blok.indexed)
+            Padding(
+              padding: EdgeInsets.only(top: i == 0 ? 0 : 16),
+              child: b
+                  .animate(delay: jeda * i)
+                  .fadeIn(duration: durasi)
+                  .slideY(
+                    begin: 0.04,
+                    end: 0,
+                    duration: durasi,
+                    curve: AppMotion.baseCurve,
+                  ),
+            ),
+        ],
+      ),
     );
   }
 }

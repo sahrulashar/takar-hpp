@@ -30,9 +30,14 @@ TextStyle gayaJudul({
     height: height,
     fontFeatures: const [FontFeature.tabularFigures()],
   );
-  return pakaiGoogleFonts
-      ? GoogleFonts.bricolageGrotesque(textStyle: dasar)
-      : dasar;
+  if (!pakaiGoogleFonts) return dasar;
+  return _simpananGaya.putIfAbsent((
+    'judul',
+    size,
+    FontWeight.w700,
+    color,
+    height,
+  ), () => GoogleFonts.bricolageGrotesque(textStyle: dasar));
 }
 
 /// Plus Jakarta Sans: teks lain.
@@ -47,10 +52,20 @@ TextStyle gayaTeks({
     color: color,
     fontFeatures: const [FontFeature.tabularFigures()],
   );
-  return pakaiGoogleFonts
-      ? GoogleFonts.plusJakartaSans(textStyle: dasar)
-      : dasar;
+  if (!pakaiGoogleFonts) return dasar;
+  return _simpananGaya.putIfAbsent((
+    'teks',
+    size,
+    weight,
+    color,
+    null,
+  ), () => GoogleFonts.plusJakartaSans(textStyle: dasar));
 }
+
+/// Gaya Google Fonts yang sudah jadi. Membuatnya ulang tiap `build` cukup mahal
+/// (mencari varian font & memeriksa unduhan), padahal kombinasinya sedikit.
+final _simpananGaya =
+    <(String, double, FontWeight, Color, double?), TextStyle>{};
 
 /// Ikon & warna tile untuk kategori bahan atau resep.
 (IconData, TileWarna) ikonKategori(String kategori) => switch (kategori) {
@@ -243,9 +258,14 @@ String persenBulat(double nilai) {
   return bulat < 0 ? '−${-bulat}%' : '$bulat%';
 }
 
-/// Latar halaman: pola titik, dua lingkaran lembut yang melayang pelan,
-/// dan ikon makanan raksasa samar. Tidak bisa disentuh.
-class PatternBackground extends StatefulWidget {
+/// Latar halaman: pola titik, dua lingkaran lembut, dan ikon makanan raksasa samar.
+/// Tidak bisa disentuh.
+///
+/// Sengaja DIAM (tidak beranimasi): latar ini ada di belakang semua halaman utama, dan
+/// animasi yang berjalan terus memaksa HP menggambar ulang ribuan titik pola setiap
+/// frame, sehingga scroll terasa patah-patah. Seluruh latar digambar sekali lalu
+/// disimpan sebagai lapisan (RepaintBoundary), jadi scroll tidak menggambarnya ulang.
+class PatternBackground extends StatelessWidget {
   const PatternBackground({
     super.key,
     required this.child,
@@ -260,35 +280,7 @@ class PatternBackground extends StatefulWidget {
   final List<IconData> ikon;
 
   @override
-  State<PatternBackground> createState() => _PatternBackgroundState();
-}
-
-class _PatternBackgroundState extends State<PatternBackground>
-    with SingleTickerProviderStateMixin {
-  late final _gerak = AnimationController(
-    vsync: this,
-    duration: const Duration(seconds: 8),
-  );
-
-  @override
-  void didChangeDependencies() {
-    super.didChangeDependencies();
-    if (!latarBergerak || MediaQuery.of(context).disableAnimations) {
-      _gerak.stop();
-    } else if (!_gerak.isAnimating) {
-      _gerak.repeat(reverse: true);
-    }
-  }
-
-  @override
-  void dispose() {
-    _gerak.dispose();
-    super.dispose();
-  }
-
-  @override
   Widget build(BuildContext context) {
-    final ikon = widget.ikon;
     return ColoredBox(
       color: AppColors.page,
       child: Stack(
@@ -300,34 +292,27 @@ class _PatternBackgroundState extends State<PatternBackground>
                   clipBehavior: Clip.hardEdge,
                   children: [
                     const Positioned.fill(
-                      child: CustomPaint(painter: _PolaTitik()),
+                      child: CustomPaint(
+                        painter: _PolaTitik(),
+                        isComplex: true,
+                        willChange: false,
+                      ),
                     ),
-                    AnimatedBuilder(
-                      animation: _gerak,
-                      builder: (_, anak) {
-                        final dy =
-                            Curves.easeInOutSine.transform(_gerak.value) * 6;
-                        return Stack(
-                          children: [
-                            Positioned(
-                              top: -90 + dy,
-                              right: -80,
-                              child: _Lingkaran(
-                                240,
-                                widget.lingkaranAtas.withValues(alpha: 0.55),
-                              ),
-                            ),
-                            Positioned(
-                              bottom: 150 - dy,
-                              left: -70,
-                              child: _Lingkaran(
-                                180,
-                                widget.lingkaranBawah.withValues(alpha: 0.8),
-                              ),
-                            ),
-                          ],
-                        );
-                      },
+                    Positioned(
+                      top: -90,
+                      right: -80,
+                      child: _Lingkaran(
+                        240,
+                        lingkaranAtas.withValues(alpha: 0.55),
+                      ),
+                    ),
+                    Positioned(
+                      bottom: 150,
+                      left: -70,
+                      child: _Lingkaran(
+                        180,
+                        lingkaranBawah.withValues(alpha: 0.8),
+                      ),
                     ),
                     if (ikon.isNotEmpty)
                       Positioned(
@@ -346,7 +331,7 @@ class _PatternBackgroundState extends State<PatternBackground>
               ),
             ),
           ),
-          widget.child,
+          child,
         ],
       ),
     );

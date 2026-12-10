@@ -20,6 +20,7 @@ import '../features/resep/resep_detail_page.dart';
 import '../features/resep/resep_editor_page.dart';
 import '../features/resep/resep_page.dart';
 import 'navigasi.dart';
+import 'theme.dart';
 
 final _kunciAkar = GlobalKey<NavigatorState>();
 
@@ -149,16 +150,60 @@ final _rute = <RouteBase>[
 
 /// Kerangka dengan navigasi bawah melayang (design/layar/02-beranda.html):
 /// Beranda, Resep, tombol tambah, Bahan, Lainnya (pengaturan).
-class BerandaShell extends StatelessWidget {
+///
+/// Pindah menu memakai animasi ringan: halaman tujuan memudar masuk sambil naik
+/// sedikit (220 ms). Tidak ada animasi jika HP diatur "kurangi animasi".
+class BerandaShell extends StatefulWidget {
   const BerandaShell({super.key, required this.shell});
 
   final StatefulNavigationShell shell;
 
   @override
+  State<BerandaShell> createState() => _BerandaShellState();
+}
+
+class _BerandaShellState extends State<BerandaShell>
+    with SingleTickerProviderStateMixin {
+  late final _masuk = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 220),
+    value: 1,
+  );
+  late final _pudar = CurvedAnimation(
+    parent: _masuk,
+    curve: AppMotion.baseCurve,
+  );
+  late final _geser = Tween(
+    begin: const Offset(0, 0.015),
+    end: Offset.zero,
+  ).animate(_pudar);
+
+  @override
+  void didUpdateWidget(BerandaShell lama) {
+    super.didUpdateWidget(lama);
+    if (lama.shell.currentIndex != widget.shell.currentIndex &&
+        !MediaQuery.disableAnimationsOf(context)) {
+      _masuk.forward(from: 0);
+    }
+  }
+
+  @override
+  void dispose() {
+    _pudar.dispose();
+    _masuk.dispose();
+    super.dispose();
+  }
+
+  @override
   Widget build(BuildContext context) {
+    final shell = widget.shell;
     return Scaffold(
       extendBody: true,
-      body: shell,
+      backgroundColor: AppColors.page,
+      body: FadeTransition(
+        opacity: _pudar,
+        child: SlideTransition(position: _geser, child: shell),
+      ),
       bottomNavigationBar: NavMelayang(
         indeks: shell.currentIndex,
         onPilih: (i) =>
