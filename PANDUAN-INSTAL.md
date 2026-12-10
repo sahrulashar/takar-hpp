@@ -209,6 +209,29 @@ cargo run -- pro emailmu@contoh.com 30
 
   dan jalankan ulang server (di VPS: `docker compose up -d`).
 
+### Halaman admin & pantauan galat
+
+Jadikan akunmu admin (sekali saja, di server):
+
+```powershell
+.\target\debug\takar_server.exe admin emailmu@contoh.com
+```
+
+Lalu di aplikasi: **Pengaturan → Admin** (tutup-buka aplikasi dulu jika menunya belum
+muncul). Cabut dengan `admin emailmu@contoh.com cabut`. Akun bukan admin tidak melihat
+menunya, dan server menjawab 404 untuk semua alamat admin.
+
+- **Pengguna**: ringkasan (jumlah pengguna, Pro aktif, crash 24 jam), cari email/nama
+  usaha, lalu bantu pengguna: beri/cabut Pro, kirim kode reset sandi ke emailnya (kamu
+  tidak melihat kodenya), atau keluarkan dari semua HP (mis. HP hilang).
+- **Galat**: crash di HP pengguna dan galat 500 server, lengkap dengan stack trace /
+  penyebab teknisnya. Disimpan 30 hari. Galat jaringan biasa tidak dilaporkan.
+- **Jejak**: setiap tindakan admin tercatat (siapa, ke siapa, kapan).
+
+**Pantauan server mati** (setelah server online): daftar gratis di UptimeRobot atau
+Better Stack, buat monitor HTTP ke `https://takar.sahrulashar.site/api/kesehatan` tiap
+5 menit, dengan notifikasi ke email/Telegram. Alamat ini ikut memeriksa database.
+
 ### Langganan Google Play (saat aplikasi sudah di Play Store)
 
 1. Play Console → **Monetisasi → Langganan**: buat produk `takar_pro` (paket dasar bulanan).

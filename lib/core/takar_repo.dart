@@ -192,6 +192,59 @@ class TakarRepo {
     await _api.post('/akun/verifikasi', {'kode': kode}) as Map<String, dynamic>,
   );
 
+  // ---- Admin (hanya untuk akun admin; selain itu server menjawab 404) ----
+
+  Future<RingkasanAdmin> ringkasanAdmin() async => RingkasanAdmin.fromJson(
+    await _api.get('/admin/ringkasan') as Map<String, dynamic>,
+  );
+
+  Future<List<PenggunaAdmin>> penggunaAdmin({
+    String cari = '',
+    int halaman = 0,
+  }) async => [
+    for (final p in await _api.get(
+      '/admin/pengguna?cari=${Uri.encodeQueryComponent(cari)}'
+      '&halaman=$halaman',
+    ) as List)
+      PenggunaAdmin.fromJson(p as Map<String, dynamic>),
+  ];
+
+  /// Tambah Pro sekian hari; 0 = cabut.
+  Future<PenggunaAdmin> aturProPengguna(int id, int hari) async =>
+      PenggunaAdmin.fromJson(
+        await _api.post('/admin/pengguna/$id/pro', {'hari': hari})
+            as Map<String, dynamic>,
+      );
+
+  /// Keluarkan dari semua HP. Mengembalikan jumlah sesi yang dihapus.
+  Future<int> keluarkanPengguna(int id) async =>
+      ((await _api.post(
+                '/admin/pengguna/$id/keluarkan',
+                const <String, Object>{},
+              ) as Map<String, dynamic>)['jumlah']
+              as num)
+          .toInt();
+
+  Future<void> kirimResetPengguna(int id) =>
+      _api.post('/admin/pengguna/$id/kirim-reset', const <String, Object>{});
+
+  Future<List<LaporanGalat>> laporanGalat({String? sumber}) async => [
+    for (final g in await _api.get(
+      '/admin/galat${sumber == null ? '' : '?sumber=$sumber'}',
+    ) as List)
+      LaporanGalat.fromJson(g as Map<String, dynamic>),
+  ];
+
+  Future<int> bersihkanGalat() async =>
+      ((await _api.delete('/admin/galat') as Map<String, dynamic>)['jumlah']
+              as num)
+          .toInt();
+
+  Future<List<LogAdmin>> logAdmin() async => [
+    for (final l in await _api.get('/admin/log') as List)
+      LogAdmin.fromJson(l as Map<String, dynamic>),
+  ];
+
   /// Kirim token pembelian Google Play ke server untuk diperiksa ke Google.
   Future<Akun> verifikasiLangganan(
     String produkId,

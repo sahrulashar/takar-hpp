@@ -14,6 +14,7 @@
 //! - `takar_server akun-baru <email> [usaha_id]` buat akun (sandi ditanya di terminal)
 //! - `takar_server pro <email> <hari>`         beri Pro manual (0 = cabut)
 //! - `takar_server tautkan <email> <usaha_id>` pindahkan data usaha lama ke akun
+//! - `takar_server admin <email> [cabut]`    jadikan / cabut admin (halaman admin di aplikasi)
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -98,7 +99,7 @@ async fn main() -> Result<(), Galat> {
 
 async fn perintah(pool: &sqlx::MySqlPool, argumen: &[String]) -> Result<(), Galat> {
     let pakai = "Perintah: `akun-baru <email> [usaha_id]`, `pro <email> <hari>`, \
-                 `tautkan <email> <usaha_id>`, atau `contoh <email>`";
+                 `tautkan <email> <usaha_id>`, `contoh <email>`, atau `admin <email> [cabut]`";
     match argumen {
         [p, email, sisa @ ..] if p == "akun-baru" && sisa.len() <= 1 => {
             let email = keamanan::rapikan_email(email).map_err(|e| e.pesan)?;
@@ -137,6 +138,21 @@ async fn perintah(pool: &sqlx::MySqlPool, argumen: &[String]) -> Result<(), Gala
                 .await
                 .map_err(|e| e.pesan)?;
             println!("Usaha #{usaha} sekarang milik {email}");
+        }
+        [p, email, sisa @ ..] if p == "admin" && (sisa.is_empty() || sisa == ["cabut"]) => {
+            let email = email.trim().to_lowercase();
+            let jadi_admin = sisa.is_empty();
+            db::admin::atur_admin(pool, &email, jadi_admin)
+                .await
+                .map_err(|e| e.pesan)?;
+            println!(
+                "{email} {}",
+                if jadi_admin {
+                    "sekarang admin. Buka Pengaturan → Admin di aplikasi (muat ulang akun dulu)."
+                } else {
+                    "bukan admin lagi."
+                }
+            );
         }
         [p, email] if p == "contoh" => {
             let email = email.trim().to_lowercase();

@@ -5,11 +5,14 @@ import 'package:material_ui/material_ui.dart';
 import 'app/router.dart';
 import 'app/theme.dart';
 import 'core/alamat_server.dart';
+import 'core/pelapor_galat.dart';
 import 'core/sesi.dart';
 import 'features/akun/langganan.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  // Crash yang tidak tertangkap dikirim ke server (lihat halaman admin).
+  pelaporGalat.pasang();
   await initializeDateFormatting('id_ID');
   final alamat = await bacaAlamatTersimpan();
   final token = await const PenyimpanTokenAman().baca();
@@ -34,10 +37,16 @@ class TakarApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     // Dengarkan pembelian Google Play sejak aplikasi dibuka (termasuk yang tertunda).
     ref.listen(pengelolaLanggananProvider, (_, _) {});
+    final router = ref.watch(routerProvider);
+    // Laporan galat memakai alamat server, token, & halaman yang sedang dibuka.
+    pelaporGalat
+      ..alamat = (() => ref.read(alamatServerProvider))
+      ..token = (() => ref.read(sesiProvider))
+      ..lokasi = (() => router.routerDelegate.currentConfiguration.uri.path);
     return MaterialApp.router(
       title: 'Takar',
       theme: buatTema(),
-      routerConfig: ref.watch(routerProvider),
+      routerConfig: router,
       locale: const Locale('id', 'ID'),
       supportedLocales: const [Locale('id', 'ID')],
       localizationsDelegates: GlobalMaterialLocalizations.delegates,

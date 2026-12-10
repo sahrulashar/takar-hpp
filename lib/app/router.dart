@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/sesi.dart';
+import '../features/admin/admin_page.dart';
 import '../features/akun/masuk_page.dart';
 import '../features/akun/pro_page.dart';
 import '../features/analisis/balik_modal_page.dart';
@@ -28,6 +29,7 @@ int? _idQuery(GoRouterState state, String nama) =>
 
 /// Alamat layar:
 /// - `/masuk` masuk/daftar (semua layar lain butuh login), `/pro` paket Pro
+/// - `/admin` halaman admin (hanya akun admin; server menolak akun lain)
 /// - `/` cek server & onboarding, `/onboarding`
 /// - `/beranda` (dashboard), `/pengaturan`
 /// - `/resep`, `/resep/baru`, `/resep/:id`, `/resep/:id/ubah`
@@ -54,6 +56,7 @@ final routerProvider = Provider<GoRouter>((ref) {
 final _rute = <RouteBase>[
     GoRoute(path: '/masuk', builder: (_, _) => const MasukPage()),
     GoRoute(path: '/pro', builder: (_, _) => const ProPage()),
+    GoRoute(path: '/admin', builder: (_, _) => const AdminPage()),
     GoRoute(path: '/', builder: (_, _) => const MulaiPage()),
     GoRoute(path: '/onboarding', builder: (_, _) => const OnboardingPage()),
     GoRoute(

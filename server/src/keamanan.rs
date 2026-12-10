@@ -95,7 +95,7 @@ pub fn hash_pengganti() -> &'static str {
     HASH.get_or_init(|| hash_sandi("bukan-sandi-siapa-pun").unwrap_or_default())
 }
 
-fn acak<const N: usize>() -> [u8; N] {
+pub(crate) fn acak<const N: usize>() -> [u8; N] {
     let mut b = [0u8; N];
     getrandom::fill(&mut b).expect("sumber acak OS tidak tersedia");
     b

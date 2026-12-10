@@ -49,6 +49,8 @@ pub enum KodeError {
     KodeTidakSah,
     /// Email tidak bisa dikirim (layanan email bermasalah).
     EmailGagal,
+    /// Kesalahan tak terduga di server (mis. panic). Detailnya hanya di laporan galat.
+    Internal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error, Serialize)]
@@ -56,6 +58,9 @@ pub enum KodeError {
 pub struct TakarError {
     pub kode: KodeError,
     pub pesan: String,
+    /// Detail teknis untuk laporan galat server. Tidak pernah dikirim ke aplikasi.
+    #[serde(skip)]
+    pub rincian: Option<String>,
 }
 
 pub type Hasil<T> = Result<T, TakarError>;
@@ -65,6 +70,7 @@ impl TakarError {
         Self {
             kode,
             pesan: pesan.into(),
+            rincian: None,
         }
     }
 
@@ -95,9 +101,12 @@ impl TakarError {
 impl From<sqlx::Error> for TakarError {
     fn from(e: sqlx::Error) -> Self {
         tracing::error!("database: {e}");
-        Self::new(
-            KodeError::Database,
-            "Gagal mengakses database. Coba lagi sebentar lagi.",
-        )
+        Self {
+            rincian: Some(format!("database: {e}")),
+            ..Self::new(
+                KodeError::Database,
+                "Gagal mengakses database. Coba lagi sebentar lagi.",
+            )
+        }
     }
 }

@@ -46,6 +46,16 @@ fn token_dari(headers: &HeaderMap) -> Option<&str> {
     .then_some(token)
 }
 
+/// Pengguna dari token jika ada dan sah; `None` jika tidak (tanpa menolak permintaan).
+pub async fn sesi_opsional(app: &StateApp, headers: &HeaderMap) -> Option<i64> {
+    let token = token_dari(headers)?;
+    akun::cek_sesi(&app.pool, &keamanan::hash_token(token))
+        .await
+        .ok()
+        .flatten()
+        .map(|s| s.pengguna_id)
+}
+
 impl FromRequestParts<StateApp> for Sesi {
     type Rejection = TakarError;
 
@@ -133,6 +143,8 @@ pub struct AkunDto {
     /// Dipakai aplikasi sebagai `obfuscatedAccountId` saat membeli di Google Play.
     pub id_tagihan: String,
     pub email_terverifikasi: bool,
+    /// Boleh membuka halaman admin.
+    pub admin: bool,
 }
 
 impl From<InfoAkun> for AkunDto {
@@ -148,6 +160,7 @@ impl From<InfoAkun> for AkunDto {
             hari_riwayat: (!pro).then_some(HARI_RIWAYAT_GRATIS),
             id_tagihan: a.id_tagihan,
             email_terverifikasi: a.email_terverifikasi != 0,
+            admin: a.admin != 0,
         }
     }
 }
@@ -364,7 +377,7 @@ fn kode_wajar(kode: &str) -> Hasil<&str> {
 }
 
 /// Buat kode baru lalu kirim lewat email. `Ok(false)` jika masih dalam jeda.
-async fn kirim_kode(app: &StateApp, pengguna_id: i64, ke: &str, tujuan: &str) -> Hasil<bool> {
+pub(crate) async fn kirim_kode(app: &StateApp, pengguna_id: i64, ke: &str, tujuan: &str) -> Hasil<bool> {
     let kode = keamanan::buat_kode();
     let hash = keamanan::hash_kode(pengguna_id, tujuan, &kode);
     if !kode_email::simpan(&app.pool, pengguna_id, tujuan, &hash).await? {

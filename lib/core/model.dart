@@ -859,6 +859,7 @@ class Akun {
     required this.hariRiwayat,
     required this.idTagihan,
     this.emailTerverifikasi = true,
+    this.admin = false,
   });
 
   final String email;
@@ -879,6 +880,9 @@ class Akun {
   /// Email sudah diverifikasi lewat kode (dipakai untuk memulihkan akun).
   final bool emailTerverifikasi;
 
+  /// Boleh membuka halaman admin.
+  final bool admin;
+
   /// Masih boleh menambah resep?
   bool get bisaTambahResep => batasResep == null || jumlahResep < batasResep!;
 
@@ -895,6 +899,7 @@ class Akun {
     idTagihan: j['id_tagihan'] as String,
     // Server lama belum punya kolom ini: jangan tampilkan ajakan verifikasi.
     emailTerverifikasi: j['email_terverifikasi'] as bool? ?? true,
+    admin: j['admin'] as bool? ?? false,
   );
 }
 
@@ -908,5 +913,146 @@ class HasilMasuk {
   factory HasilMasuk.fromJson(Map<String, dynamic> j) => HasilMasuk(
     token: j['token'] as String,
     akun: Akun.fromJson(j['akun'] as Map<String, dynamic>),
+  );
+}
+
+DateTime? _waktuOpsi(Object? v) =>
+    v == null ? null : DateTime.parse(v as String);
+
+/// Angka ringkas di halaman admin.
+class RingkasanAdmin {
+  const RingkasanAdmin({
+    required this.jumlahPengguna,
+    required this.baru7Hari,
+    required this.proAktif,
+    required this.terverifikasi,
+    required this.galatApp24Jam,
+    required this.galatServer24Jam,
+  });
+
+  final int jumlahPengguna;
+  final int baru7Hari;
+  final int proAktif;
+  final int terverifikasi;
+  final int galatApp24Jam;
+  final int galatServer24Jam;
+
+  factory RingkasanAdmin.fromJson(Map<String, dynamic> j) => RingkasanAdmin(
+    jumlahPengguna: (j['jumlah_pengguna'] as num).toInt(),
+    baru7Hari: (j['baru_7_hari'] as num).toInt(),
+    proAktif: (j['pro_aktif'] as num).toInt(),
+    terverifikasi: (j['terverifikasi'] as num).toInt(),
+    galatApp24Jam: (j['galat_app_24_jam'] as num).toInt(),
+    galatServer24Jam: (j['galat_server_24_jam'] as num).toInt(),
+  );
+}
+
+/// Satu baris daftar pengguna di halaman admin.
+class PenggunaAdmin {
+  const PenggunaAdmin({
+    required this.id,
+    required this.email,
+    required this.namaUsaha,
+    required this.dibuatPada,
+    required this.terakhirMasuk,
+    required this.proSampai,
+    required this.pro,
+    required this.emailTerverifikasi,
+    required this.admin,
+    required this.jumlahResep,
+    required this.jumlahBahan,
+  });
+
+  final int id;
+  final String email;
+  final String namaUsaha;
+  final DateTime dibuatPada;
+  final DateTime? terakhirMasuk;
+  final DateTime? proSampai;
+  final bool pro;
+  final bool emailTerverifikasi;
+  final bool admin;
+  final int jumlahResep;
+  final int jumlahBahan;
+
+  factory PenggunaAdmin.fromJson(Map<String, dynamic> j) => PenggunaAdmin(
+    id: (j['id'] as num).toInt(),
+    email: j['email'] as String,
+    namaUsaha: j['nama_usaha'] as String? ?? '',
+    dibuatPada: DateTime.parse(j['dibuat_pada'] as String),
+    terakhirMasuk: _waktuOpsi(j['terakhir_masuk']),
+    proSampai: _waktuOpsi(j['pro_sampai']),
+    pro: j['pro'] as bool,
+    emailTerverifikasi: j['email_terverifikasi'] as bool,
+    admin: j['admin'] as bool,
+    jumlahResep: (j['jumlah_resep'] as num).toInt(),
+    jumlahBahan: (j['jumlah_bahan'] as num).toInt(),
+  );
+}
+
+/// Laporan crash aplikasi (`APP`) atau galat 5xx server (`SERVER`).
+class LaporanGalat {
+  const LaporanGalat({
+    required this.id,
+    required this.sumber,
+    required this.pesan,
+    required this.rincian,
+    required this.lokasi,
+    required this.versiApp,
+    required this.platform,
+    required this.email,
+    required this.dibuatPada,
+  });
+
+  final int id;
+  final String sumber;
+  final String pesan;
+  final String? rincian;
+  final String? lokasi;
+  final String? versiApp;
+  final String? platform;
+  final String? email;
+  final DateTime dibuatPada;
+
+  bool get dariServer => sumber == 'SERVER';
+
+  factory LaporanGalat.fromJson(Map<String, dynamic> j) => LaporanGalat(
+    id: (j['id'] as num).toInt(),
+    sumber: j['sumber'] as String,
+    pesan: j['pesan'] as String,
+    rincian: j['rincian'] as String?,
+    lokasi: j['lokasi'] as String?,
+    versiApp: j['versi_app'] as String?,
+    platform: j['platform'] as String?,
+    email: j['email'] as String?,
+    dibuatPada: DateTime.parse(j['dibuat_pada'] as String),
+  );
+}
+
+/// Jejak satu tindakan admin.
+class LogAdmin {
+  const LogAdmin({
+    required this.id,
+    required this.admin,
+    required this.aksi,
+    required this.targetEmail,
+    required this.rincian,
+    required this.dibuatPada,
+  });
+
+  final int id;
+  final String? admin;
+  final String aksi;
+  final String targetEmail;
+  final String rincian;
+  final DateTime dibuatPada;
+
+  factory LogAdmin.fromJson(Map<String, dynamic> j) => LogAdmin(
+    id: (j['id'] as num).toInt(),
+    admin: j['admin'] as String?,
+    aksi: j['aksi'] as String,
+    targetEmail: j['target_email'] as String,
+    rincian: j['rincian'] as String? ?? '',
+    dibuatPada: DateTime.parse(j['dibuat_pada'] as String),
   );
 }

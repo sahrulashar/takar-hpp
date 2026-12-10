@@ -37,6 +37,8 @@ pub struct InfoAkun {
     pub jumlah_resep: i64,
     /// 1 jika email sudah diverifikasi.
     pub email_terverifikasi: i64,
+    /// 1 jika pengguna ini admin.
+    pub admin: i64,
 }
 
 /// Buat usaha + pengguna baru dalam satu transaksi. Mengembalikan id pengguna.
@@ -106,6 +108,10 @@ pub async fn buat_sesi(pool: &MySqlPool, pengguna_id: i64, hash_token: &[u8; 32]
     .execute(&mut *tx)
     .await?;
     sqlx::query("DELETE FROM sesi WHERE pengguna_id = ? AND kedaluwarsa <= UTC_TIMESTAMP()")
+        .bind(pengguna_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE pengguna SET terakhir_masuk = UTC_TIMESTAMP() WHERE id = ?")
         .bind(pengguna_id)
         .execute(&mut *tx)
         .await?;
@@ -228,7 +234,8 @@ pub async fn info(pool: &MySqlPool, sesi: SesiAktif) -> Hasil<InfoAkun> {
          DATE_FORMAT(u.pro_sampai, '%Y-%m-%dT%H:%i:%sZ') AS pro_sampai, \
          CAST(COALESCE(u.pro_sampai > UTC_TIMESTAMP(), 0) AS SIGNED) AS pro, \
          (SELECT COUNT(*) FROM resep r WHERE r.usaha_id = u.id) AS jumlah_resep, \
-         CAST(p.email_terverifikasi_pada IS NOT NULL AS SIGNED) AS email_terverifikasi \
+         CAST(p.email_terverifikasi_pada IS NOT NULL AS SIGNED) AS email_terverifikasi, \
+         CAST(p.admin AS SIGNED) AS admin \
          FROM pengguna p JOIN usaha u ON u.id = p.usaha_id WHERE p.id = ?",
     )
     .bind(sesi.pengguna_id)
@@ -278,19 +285,26 @@ pub async fn tautkan_usaha(pool: &MySqlPool, email: &str, usaha_lama: i64) -> Ha
 /// Beri Pro manual selama `hari` hari dari sekarang (atau dari akhir Pro yang masih aktif).
 /// Hanya lewat perintah server (`takar_server pro`), bukan API.
 pub async fn beri_pro(pool: &MySqlPool, email: &str, hari: i64) -> Hasil<()> {
-    let hasil = sqlx::query(
+    let id = cari_email(pool, email)
+        .await?
+        .ok_or_else(|| TakarError::tidak_ditemukan("Email belum terdaftar"))?
+        .id;
+    beri_pro_id(pool, id, hari).await
+}
+
+/// Seperti [`beri_pro`], berdasarkan id pengguna (dipakai halaman admin).
+/// Pemanggil memastikan penggunanya ada (mencabut Pro yang sudah kosong mengubah 0 baris).
+pub async fn beri_pro_id(pool: &MySqlPool, pengguna_id: i64, hari: i64) -> Hasil<()> {
+    sqlx::query(
         "UPDATE usaha u JOIN pengguna p ON p.usaha_id = u.id \
          SET u.pro_sampai = CASE WHEN ? <= 0 THEN NULL \
            ELSE GREATEST(COALESCE(u.pro_sampai, UTC_TIMESTAMP()), UTC_TIMESTAMP()) + INTERVAL ? DAY END \
-         WHERE p.email = ?",
+         WHERE p.id = ?",
     )
     .bind(hari)
     .bind(hari)
-    .bind(email)
+    .bind(pengguna_id)
     .execute(pool)
     .await?;
-    if hasil.rows_affected() == 0 {
-        return Err(TakarError::tidak_ditemukan("Email belum terdaftar"));
-    }
     Ok(())
 }

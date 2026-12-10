@@ -117,6 +117,16 @@ class BagianAkun extends ConsumerWidget {
                 trailing: const Icon(LucideIcons.chevronRight),
                 onTap: () => context.push('/pro'),
               ),
+              if (a?.admin == true) ...[
+                const Divider(height: 1),
+                ListTile(
+                  leading: const Icon(LucideIcons.shieldCheck),
+                  title: const Text('Admin'),
+                  subtitle: const Text('Pengguna, laporan galat, jejak admin'),
+                  trailing: const Icon(LucideIcons.chevronRight),
+                  onTap: () => context.push('/admin'),
+                ),
+              ],
               const Divider(height: 1),
               ListTile(
                 leading: const Icon(LucideIcons.keyRound),

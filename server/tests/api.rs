@@ -1476,3 +1476,184 @@ async fn verifikasi_email(pool: MySqlPool) {
     tokio::time::sleep(std::time::Duration::from_millis(100)).await;
     assert_eq!(kotak.terkirim.lock().unwrap().len(), 1);
 }
+
+/// Tunggu sampai `kondisi` (SQL COUNT) bernilai > 0, karena pencatatan galat berjalan di latar.
+async fn tunggu_ada(pool: &MySqlPool, sql: &'static str) -> i64 {
+    for _ in 0..100 {
+        let n: i64 = sqlx::query_scalar(sql).fetch_one(pool).await.unwrap();
+        if n > 0 {
+            return n;
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("tidak muncul: {sql}");
+}
+
+#[sqlx::test]
+async fn laporan_galat_aplikasi(pool: MySqlPool) {
+    let app = siapkan(pool.clone()).await;
+    // Tanpa login boleh (crash bisa terjadi sebelum masuk)
+    let laporan = json!({
+        "pesan": "Null check operator used on a null value",
+        "rincian": "#0 BerandaPage.build\n#1 ...",
+        "lokasi": "/beranda",
+        "versi_app": "1.0.0+1",
+        "platform": "android 14",
+    });
+    let (status, _) = kirim(&app.tamu(), "POST", "/api/galat", Some(laporan.clone())).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    // Dengan login: ditautkan ke pengguna
+    let (status, _) = kirim(&app, "POST", "/api/galat", Some(json!({"pesan": "galat kedua"}))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    // Pesan kosong ditolak; teks kepanjangan dipotong
+    let (status, _) = kirim(&app.tamu(), "POST", "/api/galat", Some(json!({"pesan": "  "}))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let panjang = "x".repeat(2000);
+    let (status, _) = kirim(&app.tamu(), "POST", "/api/galat", Some(json!({"pesan": panjang}))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+
+    let baris: Vec<(String, Option<String>, Option<i64>)> = sqlx::query_as(
+        "SELECT sumber, lokasi, pengguna_id FROM laporan_galat ORDER BY id",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(baris.len(), 3);
+    assert_eq!(baris[0], ("APP".into(), Some("/beranda".into()), None));
+    assert!(baris[1].2.is_some());
+    let maks: i64 = sqlx::query_scalar("SELECT MAX(CHAR_LENGTH(pesan)) FROM laporan_galat")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(maks, 500);
+
+    // Dibatasi 20 laporan per IP per 15 menit
+    let mut terakhir = StatusCode::OK;
+    for _ in 0..20 {
+        terakhir = kirim(&app.tamu(), "POST", "/api/galat", Some(json!({"pesan": "banjir"}))).await.0;
+    }
+    assert_eq!(terakhir, StatusCode::TOO_MANY_REQUESTS);
+}
+
+#[sqlx::test]
+async fn galat_server_5xx_tercatat_tanpa_bocor_ke_pengguna(pool: MySqlPool) {
+    let app = siapkan(pool.clone()).await;
+    // Rusak database sementara supaya GET /channel gagal
+    sqlx::query("RENAME TABLE channel_jual TO channel_jual_cadang").execute(&pool).await.unwrap();
+    let (status, b) = kirim(&app, "GET", "/api/channel", None).await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(b["kode"], "DATABASE");
+    // Detail teknis tidak dikirim ke aplikasi
+    assert!(b.get("rincian").is_none(), "{b}");
+    assert!(!b.to_string().contains("channel_jual"), "{b}");
+    sqlx::query("RENAME TABLE channel_jual_cadang TO channel_jual").execute(&pool).await.unwrap();
+
+    tunggu_ada(&pool, "SELECT COUNT(*) FROM laporan_galat WHERE sumber = 'SERVER'").await;
+    let (pesan, lokasi, rincian): (String, String, String) = sqlx::query_as(
+        "SELECT pesan, lokasi, rincian FROM laporan_galat WHERE sumber = 'SERVER'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(pesan.starts_with("500 "), "{pesan}");
+    assert_eq!(lokasi, "GET /api/channel");
+    assert!(rincian.contains("channel_jual"), "{rincian}");
+}
+
+#[sqlx::test]
+async fn halaman_admin(pool: MySqlPool) {
+    let (ani, kotak) = siapkan_email(pool.clone()).await;
+    let budi = akun_baru(&ani, "budi@warung.id").await;
+    kode_ke(&kotak, 1).await; // email verifikasi budi
+
+    // Bukan admin: semua endpoint admin seolah tidak ada
+    for (metode, uri) in [
+        ("GET", "/api/admin/ringkasan"),
+        ("GET", "/api/admin/pengguna"),
+        ("GET", "/api/admin/galat"),
+        ("GET", "/api/admin/log"),
+        ("POST", "/api/admin/pengguna/1/keluarkan"),
+    ] {
+        let (status, _) = kirim(&ani, metode, uri, None).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{metode} {uri}");
+        assert_eq!(kirim(&ani.tamu(), metode, uri, None).await.0, StatusCode::UNAUTHORIZED);
+    }
+    let (_, a) = kirim(&ani, "GET", "/api/akun", None).await;
+    assert_eq!(a["admin"], false);
+
+    takar_server::db::admin::atur_admin(&pool, "uji@takar.id", true).await.unwrap();
+    let (_, a) = kirim(&ani, "GET", "/api/akun", None).await;
+    assert_eq!(a["admin"], true);
+
+    let (status, r) = kirim(&ani, "GET", "/api/admin/ringkasan", None).await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(r["jumlah_pengguna"], 2);
+    assert_eq!(r["baru_7_hari"], 2);
+    assert_eq!(r["pro_aktif"], 0);
+
+    // Daftar & cari (email atau nama usaha), terbaru dulu
+    let (_, semua) = kirim(&ani, "GET", "/api/admin/pengguna", None).await;
+    assert_eq!(semua.as_array().unwrap().len(), 2);
+    assert_eq!(semua[0]["email"], "budi@warung.id");
+    assert!(semua[0]["terakhir_masuk"].is_string());
+    let (_, cari) = kirim(&ani, "GET", "/api/admin/pengguna?cari=WARUNG", None).await;
+    assert_eq!(cari.as_array().unwrap().len(), 1);
+    let (_, cari) = kirim(&ani, "GET", "/api/admin/pengguna?cari=%25", None).await;
+    assert_eq!(cari.as_array().unwrap().len(), 0, "% dianggap huruf biasa");
+    let (_, kosong) = kirim(&ani, "GET", "/api/admin/pengguna?halaman=1", None).await;
+    assert_eq!(kosong.as_array().unwrap().len(), 0);
+    let id_budi = semua[0]["id"].as_i64().unwrap();
+
+    // Beri & cabut Pro
+    let uri_pro = format!("/api/admin/pengguna/{id_budi}/pro");
+    let (status, _) = kirim(&ani, "POST", &uri_pro, Some(json!({"hari": 5000}))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, p) = kirim(&ani, "POST", &uri_pro, Some(json!({"hari": 30}))).await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    assert_eq!(p["pro"], true);
+    assert_eq!(kirim(&budi, "GET", "/api/akun", None).await.1["pro"], true);
+    let (_, p) = kirim(&ani, "POST", &uri_pro, Some(json!({"hari": 0}))).await;
+    assert_eq!(p["pro"], false);
+    let (_, p) = kirim(&ani, "POST", &uri_pro, Some(json!({"hari": 0}))).await;
+    assert_eq!(p["pro"], false, "cabut dua kali tetap aman");
+    let (status, _) = kirim(&ani, "POST", "/api/admin/pengguna/999999/pro", Some(json!({"hari": 1}))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+
+    // Kirim kode reset: email sampai ke budi, admin tidak melihat kodenya
+    let uri_reset = format!("/api/admin/pengguna/{id_budi}/kirim-reset");
+    let (status, b) = kirim(&ani, "POST", &uri_reset, None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT, "{b}");
+    assert_eq!(b, Value::Null);
+    let (ke, _) = kode_ke(&kotak, 2).await;
+    assert_eq!(ke, "budi@warung.id");
+    assert_eq!(kirim(&ani, "POST", &uri_reset, None).await.0, StatusCode::TOO_MANY_REQUESTS);
+
+    // Keluarkan budi dari semua HP
+    let (status, k) = kirim(&ani, "POST", &format!("/api/admin/pengguna/{id_budi}/keluarkan"), None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(k["jumlah"], 1);
+    assert_eq!(kirim(&budi, "GET", "/api/akun", None).await.0, StatusCode::UNAUTHORIZED);
+
+    // Laporan galat: daftar, saring, kosongkan
+    kirim(&budi.tamu(), "POST", "/api/galat", Some(json!({"pesan": "crash"}))).await;
+    let (_, g) = kirim(&ani, "GET", "/api/admin/galat?sumber=APP", None).await;
+    assert_eq!(g.as_array().unwrap().len(), 1);
+    assert_eq!(g[0]["pesan"], "crash");
+    let (_, g) = kirim(&ani, "GET", "/api/admin/galat?sumber=SERVER", None).await;
+    assert_eq!(g.as_array().unwrap().len(), 0);
+    assert_eq!(kirim(&ani, "GET", "/api/admin/galat?sumber=X", None).await.0, StatusCode::UNPROCESSABLE_ENTITY);
+    let (_, h) = kirim(&ani, "DELETE", "/api/admin/galat", None).await;
+    assert_eq!(h["jumlah"], 1);
+
+    // Jejak admin: terbaru dulu
+    let (_, log) = kirim(&ani, "GET", "/api/admin/log", None).await;
+    let aksi: Vec<&str> = log.as_array().unwrap().iter().map(|l| l["aksi"].as_str().unwrap()).collect();
+    assert_eq!(aksi, ["HAPUS_GALAT", "KELUARKAN", "KIRIM_RESET", "CABUT_PRO", "CABUT_PRO", "BERI_PRO"]);
+    assert_eq!(log[1]["target_email"], "budi@warung.id");
+    assert_eq!(log[1]["admin"], "uji@takar.id");
+
+    // Cabut admin → kembali 404
+    takar_server::db::admin::atur_admin(&pool, "uji@takar.id", false).await.unwrap();
+    assert_eq!(kirim(&ani, "GET", "/api/admin/ringkasan", None).await.0, StatusCode::NOT_FOUND);
+    assert!(takar_server::db::admin::atur_admin(&pool, "tidak@ada.id", true).await.is_err());
+}

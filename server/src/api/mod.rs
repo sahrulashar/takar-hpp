@@ -2,12 +2,14 @@
 //!
 //! Error selalu dikirim sebagai `{"kode": "...", "pesan": "..."}` dengan status HTTP yang sesuai.
 
+pub mod admin;
 pub mod akun;
 pub mod bahan;
 pub mod cadangan;
 pub mod dashboard;
 pub mod dto;
 pub mod fase5;
+pub mod galat;
 pub mod harga;
 pub mod kalkulasi;
 pub mod kartu_pdf;
@@ -28,6 +30,7 @@ use std::time::Duration;
 use sqlx::mysql::MySqlPool;
 use axum::http::{header, HeaderValue};
 use tokio::sync::Semaphore;
+use tower_http::catch_panic::CatchPanicLayer;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::timeout::TimeoutLayer;
 
@@ -55,6 +58,8 @@ pub struct StateApp {
     pub pembatas: Arc<PembatasPercobaan>,
     /// Percobaan per alamat IP: 30 per 15 menit.
     pub pembatas_ip: Arc<PembatasPercobaan>,
+    /// Laporan galat per IP (app) / per rute (server): 20 per 15 menit.
+    pub pembatas_galat: Arc<PembatasPercobaan>,
     /// Batas Argon2 yang berjalan bersamaan.
     pub antrean_hash: Arc<Semaphore>,
     /// Pemeriksa pembelian Google Play. `None` = pembayaran belum dikonfigurasi.
@@ -71,6 +76,7 @@ impl StateApp {
             konfigurasi: Arc::new(konfigurasi),
             pembatas: Arc::new(PembatasPercobaan::new(10, jendela)),
             pembatas_ip: Arc::new(PembatasPercobaan::new(30, jendela)),
+            pembatas_galat: Arc::new(PembatasPercobaan::new(20, jendela)),
             antrean_hash: Arc::new(Semaphore::new(4)),
             play: None,
             email: Arc::new(EmailLog),
@@ -100,6 +106,17 @@ pub fn router(state: StateApp) -> Router {
         .route("/akun/verifikasi", post(akun::verifikasi))
         .route("/akun/verifikasi/kirim", post(akun::kirim_verifikasi))
         .route("/langganan/google", post(langganan::google))
+        .route("/galat", post(galat::lapor))
+        .route("/admin/ringkasan", get(admin::ringkasan))
+        .route("/admin/pengguna", get(admin::daftar_pengguna))
+        .route("/admin/pengguna/{id}/pro", post(admin::atur_pro))
+        .route("/admin/pengguna/{id}/keluarkan", post(admin::keluarkan))
+        .route("/admin/pengguna/{id}/kirim-reset", post(admin::kirim_reset))
+        .route(
+            "/admin/galat",
+            get(admin::daftar_galat).delete(admin::bersihkan_galat),
+        )
+        .route("/admin/log", get(admin::log))
         .route("/dashboard", get(dashboard::dashboard))
         .route("/referensi", get(referensi::referensi))
         .route(
@@ -138,7 +155,13 @@ pub fn router(state: StateApp) -> Router {
             get(cadangan::ekspor)
                 .post(cadangan::pulihkan)
                 .layer(DefaultBodyLimit::max(BATAS_CADANGAN)),
-        );
+        )
+        // Panic → 500 berformat TakarError; semua 5xx lalu dicatat ke laporan galat.
+        .layer(CatchPanicLayer::custom(galat::saat_panik))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            galat::catat_galat_server,
+        ));
 
     Router::new()
         .nest("/api", api)
@@ -182,7 +205,7 @@ impl IntoResponse for TakarError {
             | KodeError::SiklusResep => StatusCode::UNPROCESSABLE_ENTITY,
             KodeError::TidakDitemukan => StatusCode::NOT_FOUND,
             KodeError::NamaSudahAda | KodeError::MasihDipakai => StatusCode::CONFLICT,
-            KodeError::Database => StatusCode::INTERNAL_SERVER_ERROR,
+            KodeError::Database | KodeError::Internal => StatusCode::INTERNAL_SERVER_ERROR,
             KodeError::BelumMasuk | KodeError::MasukGagal => StatusCode::UNAUTHORIZED,
             KodeError::EmailSudahTerdaftar | KodeError::PembelianSudahDipakai => {
                 StatusCode::CONFLICT
@@ -195,7 +218,15 @@ impl IntoResponse for TakarError {
             KodeError::EmailGagal => StatusCode::SERVICE_UNAVAILABLE,
             KodeError::PembayaranTidakTersedia => StatusCode::SERVICE_UNAVAILABLE,
         };
-        (status, Json(self)).into_response()
+        let detail = status.is_server_error().then(|| galat::DetailGalat {
+            pesan: self.pesan.clone(),
+            rincian: self.rincian.clone(),
+        });
+        let mut resp = (status, Json(self)).into_response();
+        if let Some(d) = detail {
+            resp.extensions_mut().insert(d);
+        }
+        resp
     }
 }
 
