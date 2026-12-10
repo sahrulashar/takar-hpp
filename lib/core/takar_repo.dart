@@ -137,14 +137,17 @@ class TakarRepo {
 
   // ---- Akun & langganan ----
 
-  Future<HasilMasuk> daftar(String email, String sandi, String namaUsaha) async =>
-      HasilMasuk.fromJson(
-        await _api.post('/akun/daftar', {
-          'email': email,
-          'sandi': sandi,
-          'nama_usaha': namaUsaha,
-        }) as Map<String, dynamic>,
-      );
+  Future<HasilMasuk> daftar(
+    String email,
+    String sandi,
+    String namaUsaha,
+  ) async => HasilMasuk.fromJson(
+    await _api.post('/akun/daftar', {
+      'email': email,
+      'sandi': sandi,
+      'nama_usaha': namaUsaha,
+    }) as Map<String, dynamic>,
+  );
 
   Future<HasilMasuk> masuk(String email, String sandi) async =>
       HasilMasuk.fromJson(
@@ -164,13 +167,15 @@ class TakarRepo {
       _api.post('/akun/hapus', {'sandi': sandi});
 
   /// Kirim token pembelian Google Play ke server untuk diperiksa ke Google.
-  Future<Akun> verifikasiLangganan(String produkId, String tokenPembelian) async =>
-      Akun.fromJson(
-        await _api.post('/langganan/google', {
-          'produk_id': produkId,
-          'token_pembelian': tokenPembelian,
-        }) as Map<String, dynamic>,
-      );
+  Future<Akun> verifikasiLangganan(
+    String produkId,
+    String tokenPembelian,
+  ) async => Akun.fromJson(
+    await _api.post('/langganan/google', {
+      'produk_id': produkId,
+      'token_pembelian': tokenPembelian,
+    }) as Map<String, dynamic>,
+  );
 
   /// Kartu resep PDF (khusus Pro).
   Future<List<int>> pdfResep(int id) => _api.getBerkas('/resep/$id/pdf');
@@ -243,6 +248,11 @@ final bepProvider = FutureProvider.autoDispose.family<Bep, (int, int, int)>(
 );
 
 /// Kunci: (id bahan, persen perubahan).
+/// Balik modal satu resep memakai biaya tetap tersimpan & hari buka bawaan.
+final bepResepProvider = FutureProvider.autoDispose.family<Bep, int>(
+  (ref, id) => ref.watch(repoProvider).bep(id),
+);
+
 final simulasiProvider = FutureProvider.autoDispose
     .family<Simulasi, (int, double)>(
       (ref, k) => ref.watch(repoProvider).simulasi(k.$1, k.$2),
@@ -267,5 +277,6 @@ void segarkanData(WidgetRef ref) {
   ref.invalidate(hargaResepProvider);
   ref.invalidate(dashboardProvider);
   ref.invalidate(bepProvider);
+  ref.invalidate(bepResepProvider);
   ref.invalidate(simulasiProvider);
 }
