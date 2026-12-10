@@ -169,6 +169,18 @@ cargo run -- tautkan emailmu@contoh.com 1
 Usaha kosong milik akun baru dihapus, lalu akunmu memakai data lama. Tarik ke bawah
 (refresh) di aplikasi.
 
+### Mengisi data contoh
+
+```powershell
+cargo run -- contoh emailmu@contoh.com
+```
+
+Menambah 16 bahan (beberapa harganya naik) dan 5 resep contoh: nasi ayam geprek,
+es kopi susu, kastengel, brownies, dan sub-resep sambal bawang. Statusnya sengaja
+dibuat beragam (aman, tipis, rugi). Bahan/resep yang namanya sudah ada dilewati,
+jadi aman dijalankan ulang. Biaya tetap diisi Rp1.500.000/bulan hanya jika masih
+di bawah Rp100.000. Akun gratis maksimal 5 resep, jadi beri Pro dulu kalau perlu.
+
 ### Memberi / mencabut Pro manual (tanpa Google Play)
 
 ```powershell

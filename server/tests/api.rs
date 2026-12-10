@@ -1239,3 +1239,55 @@ async fn langganan_google_play(pool: MySqlPool) {
     let jumlah: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM langganan").fetch_one(&pool).await.unwrap();
     assert_eq!(jumlah, 1);
 }
+
+#[sqlx::test]
+async fn data_contoh_lengkap_dan_bisa_diulang(pool: MySqlPool) {
+    let app = siapkan(pool.clone()).await;
+    isi_nastar(&app).await;
+    // Nastar + 5 resep contoh melewati batas gratis, jadi akun uji dibuat Pro dulu.
+    takar_server::db::akun::beri_pro(&pool, "uji@takar.id", 30)
+        .await
+        .unwrap();
+    let usaha = takar_server::db::akun::cari_email(&pool, "uji@takar.id")
+        .await
+        .unwrap()
+        .unwrap()
+        .usaha_id;
+
+    let r = takar_server::contoh::isi(&pool, usaha).await.unwrap();
+    assert_eq!((r.bahan, r.resep, r.biaya_tetap_diisi), (16, 5, true));
+
+    let (_, daftar) = kirim(&app, "GET", "/api/resep", None).await;
+    let status: std::collections::BTreeMap<String, String> = daftar
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| {
+            (
+                r["nama"].as_str().unwrap().to_string(),
+                r["status"].as_str().unwrap().to_string(),
+            )
+        })
+        .collect();
+    assert_eq!(status["Es kopi susu gula aren"], "AMAN");
+    assert_eq!(status["Kastengel"], "AMAN");
+    assert_eq!(status["Nasi ayam geprek"], "TIPIS");
+    assert_eq!(status["Brownies cokelat"], "RUGI");
+    assert_eq!(status["Sambal bawang"], "BELUM_ADA_HARGA");
+
+    let (_, d) = kirim(&app, "GET", "/api/dashboard", None).await;
+    assert_eq!(d["jumlah_bahan"], 21);
+    assert_eq!(d["jumlah_resep"], 6);
+    let naik: Vec<&str> = d["bahan_naik"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|b| b["nama"].as_str().unwrap())
+        .collect();
+    assert_eq!(naik[0], "Cabai merah keriting");
+    assert!(naik.contains(&"Kopi bubuk robusta"), "{naik:?}");
+
+    // Dijalankan ulang: tidak ada yang dobel, pengaturan tidak ditimpa lagi.
+    let r = takar_server::contoh::isi(&pool, usaha).await.unwrap();
+    assert_eq!((r.bahan, r.resep, r.biaya_tetap_diisi), (0, 0, false));
+}

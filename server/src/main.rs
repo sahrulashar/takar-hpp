@@ -87,7 +87,7 @@ async fn main() -> Result<(), Galat> {
 
 async fn perintah(pool: &sqlx::MySqlPool, argumen: &[String]) -> Result<(), Galat> {
     let pakai = "Perintah: `akun-baru <email> [usaha_id]`, `pro <email> <hari>`, \
-                 atau `tautkan <email> <usaha_id>`";
+                 `tautkan <email> <usaha_id>`, atau `contoh <email>`";
     match argumen {
         [p, email, sisa @ ..] if p == "akun-baru" && sisa.len() <= 1 => {
             let email = keamanan::rapikan_email(email).map_err(|e| e.pesan)?;
@@ -126,6 +126,26 @@ async fn perintah(pool: &sqlx::MySqlPool, argumen: &[String]) -> Result<(), Gala
                 .await
                 .map_err(|e| e.pesan)?;
             println!("Usaha #{usaha} sekarang milik {email}");
+        }
+        [p, email] if p == "contoh" => {
+            let email = email.trim().to_lowercase();
+            let akun = db::akun::cari_email(pool, &email)
+                .await
+                .map_err(|e| e.pesan)?
+                .ok_or_else(|| format!("Akun {email} tidak ditemukan"))?;
+            let r = takar_server::contoh::isi(pool, akun.usaha_id)
+                .await
+                .map_err(|e| e.pesan)?;
+            println!(
+                "Data contoh untuk {email}: +{} bahan, +{} resep{}",
+                r.bahan,
+                r.resep,
+                if r.biaya_tetap_diisi {
+                    ", biaya tetap diisi Rp1.500.000/bulan"
+                } else {
+                    ""
+                }
+            );
         }
         _ => return Err(pakai.into()),
     }
