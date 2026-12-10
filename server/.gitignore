@@ -5,4 +5,6 @@
 # Rahasia produksi: password & kunci service account Google Play
 /deploy/.env
 /deploy/rahasia/
+# Backup database (berisi data semua pengguna)
+/deploy/cadangan-db/
 *.json.key

@@ -293,18 +293,31 @@ pub async fn beri_pro(pool: &MySqlPool, email: &str, hari: i64) -> Hasil<()> {
 }
 
 /// Seperti [`beri_pro`], berdasarkan id pengguna (dipakai halaman admin).
-/// Pemanggil memastikan penggunanya ada (mencabut Pro yang sudah kosong mengubah 0 baris).
+/// Pemanggil memastikan penggunanya ada.
+///
+/// Yang diubah hanya Pro manual (`pro_manual_sampai`). `hari <= 0` mencabut Pro manual;
+/// langganan Google Play yang masih aktif tetap berlaku (pencabutannya lewat refund di Play).
 pub async fn beri_pro_id(pool: &MySqlPool, pengguna_id: i64, hari: i64) -> Hasil<()> {
+    let mut tx = pool.begin().await?;
+    let usaha_id: Option<i64> =
+        sqlx::query_scalar("SELECT usaha_id FROM pengguna WHERE id = ?")
+            .bind(pengguna_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+    let Some(usaha_id) = usaha_id else {
+        return Err(TakarError::tidak_ditemukan("Pengguna tidak ditemukan"));
+    };
     sqlx::query(
-        "UPDATE usaha u JOIN pengguna p ON p.usaha_id = u.id \
-         SET u.pro_sampai = CASE WHEN ? <= 0 THEN NULL \
-           ELSE GREATEST(COALESCE(u.pro_sampai, UTC_TIMESTAMP()), UTC_TIMESTAMP()) + INTERVAL ? DAY END \
-         WHERE p.id = ?",
+        "UPDATE usaha SET pro_manual_sampai = CASE WHEN ? <= 0 THEN NULL \
+           ELSE GREATEST(COALESCE(pro_sampai, UTC_TIMESTAMP()), UTC_TIMESTAMP()) + INTERVAL ? DAY END \
+         WHERE id = ?",
     )
     .bind(hari)
     .bind(hari)
-    .bind(pengguna_id)
-    .execute(pool)
+    .bind(usaha_id)
+    .execute(&mut *tx)
     .await?;
+    usaha::hitung_ulang_pro(&mut tx, usaha_id).await?;
+    tx.commit().await?;
     Ok(())
 }

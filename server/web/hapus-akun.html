@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Hapus akun · Takar</title>
+<link rel="stylesheet" href="/web/publik.css">
+<script src="/web/hapus-akun.js" defer></script>
+</head>
+<body>
+<header class="kepala"><a class="logo" href="/hapus-akun"><span class="logo-ikon">T</span>Takar</a></header>
+<main>
+<article class="kartu">
+<h1>Hapus akun Takar</h1>
+<p>Menghapus akun akan <strong>langsung dan permanen</strong> menghapus:</p>
+<ul>
+<li>akun (email dan kata sandi) serta semua sesi login di semua HP,</li>
+<li>semua bahan, riwayat harga, resep, channel jual, pengaturan usaha, dan data langganan.</li>
+</ul>
+<p>Laporan galat yang terkait akun dilepas dari akun (tanpa email) dan terhapus otomatis dalam
+{{HARI_GALAT}} hari. Salinan cadangan database terhapus otomatis dalam {{HARI_CADANGAN}} hari.</p>
+<p><strong>Langganan Pro tidak berhenti otomatis.</strong> Batalkan dulu di Google Play Store →
+Profil → Pembayaran &amp; langganan → Langganan.</p>
+<p class="redup">Bisa juga dari aplikasi: Pengaturan → Akun → Hapus akun. Ingin menyimpan data dulu?
+Pakai Pengaturan → Backup data di aplikasi sebelum menghapus.</p>
+
+<form id="form-hapus" novalidate>
+  <label for="email">Email akun</label>
+  <input id="email" type="email" autocomplete="username" required>
+  <label for="sandi">Kata sandi</label>
+  <input id="sandi" type="password" autocomplete="current-password" required>
+  <label class="centang"><input id="setuju" type="checkbox"> Saya mengerti semua data akan dihapus permanen dan tidak bisa dikembalikan.</label>
+  <button class="tombol" id="tombol" type="submit" disabled>Hapus akun saya</button>
+  <div id="pesan" class="pesan" hidden></div>
+</form>
+<p class="redup">Lupa kata sandi? Atur ulang lewat "Lupa kata sandi" di aplikasi, atau minta penghapusan
+lewat email dari alamat akun Anda ke <a href="mailto:{{KONTAK}}">{{KONTAK}}</a>.</p>
+</article>
+</main>
+<footer class="kaki"><a href="/privasi">Kebijakan Privasi</a><a href="/syarat">Syarat Layanan</a><a href="/hapus-akun">Hapus akun</a></footer>
+</body>
+</html>

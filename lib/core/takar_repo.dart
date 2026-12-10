@@ -204,6 +204,19 @@ class TakarRepo {
 
   // ---- Admin (hanya untuk akun admin; selain itu server menjawab 404) ----
 
+  /// Status 2FA admin sesi ini: (sudah diaktifkan di server, sudah memasukkan kode).
+  Future<({bool aktif, bool terverifikasi})> status2faAdmin() async {
+    final j = await _api.get('/admin/2fa') as Map<String, dynamic>;
+    return (
+      aktif: j['aktif'] == true,
+      terverifikasi: j['terverifikasi'] == true,
+    );
+  }
+
+  /// Masukkan kode 6 angka dari aplikasi authenticator untuk membuka halaman admin.
+  Future<void> verifikasi2faAdmin(String kode) =>
+      _api.post('/admin/2fa', {'kode': kode});
+
   Future<RingkasanAdmin> ringkasanAdmin() async => RingkasanAdmin.fromJson(
     await _api.get('/admin/ringkasan') as Map<String, dynamic>,
   );

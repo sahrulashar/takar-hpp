@@ -26,6 +26,14 @@ pub struct Sesi {
 }
 
 impl Sesi {
+    /// Hitung satu pekerjaan berat (PDF, backup, pulihkan) untuk akun ini; tolak jika lewat batas.
+    pub fn cek_kerja_berat(&self, app: &StateApp) -> Hasil<()> {
+        let kunci = format!("berat:{}", self.pengguna_id);
+        app.pembatas_berat.cek(&kunci)?;
+        app.pembatas_berat.catat_gagal(&kunci);
+        Ok(())
+    }
+
     pub fn aktif(&self) -> SesiAktif {
         SesiAktif {
             pengguna_id: self.pengguna_id,
@@ -65,6 +73,11 @@ impl FromRequestParts<StateApp> for Sesi {
         let sesi = akun::cek_sesi(&app.pool, &hash_token)
             .await?
             .ok_or_else(TakarError::belum_masuk)?;
+        // Batas umum per akun, supaya satu akun (atau tokennya yang bocor) tidak bisa
+        // membanjiri server.
+        let kunci = format!("permintaan:{}", sesi.pengguna_id);
+        app.pembatas_permintaan.cek(&kunci)?;
+        app.pembatas_permintaan.catat_gagal(&kunci);
         Ok(Sesi {
             pengguna_id: sesi.pengguna_id,
             usaha_id: sesi.usaha_id,
@@ -76,8 +89,21 @@ impl FromRequestParts<StateApp> for Sesi {
 /// Alamat IP pengirim, untuk pembatas percobaan login.
 /// Di belakang reverse proxy (Caddy), pakai `TAKAR_PROXY=1` supaya IP diambil dari
 /// `X-Forwarded-For` (entri paling kanan, yang ditambahkan proxy kita sendiri).
-fn ip_pengirim(parts_headers: &HeaderMap, koneksi: Option<&ConnectInfo<SocketAddr>>, app: &StateApp) -> String {
-    if app.konfigurasi.di_belakang_proxy {
+fn ip_pengirim(
+    parts_headers: &HeaderMap,
+    koneksi: Option<&ConnectInfo<SocketAddr>>,
+    konfigurasi: &crate::api::Konfigurasi,
+) -> String {
+    if konfigurasi.ip_cloudflare {
+        if let Some(ip) = parts_headers
+            .get("cf-connecting-ip")
+            .and_then(|v| v.to_str().ok())
+            .and_then(|v| v.trim().parse::<IpAddr>().ok())
+        {
+            return ip.to_string();
+        }
+    }
+    if konfigurasi.di_belakang_proxy {
         if let Some(ip) = parts_headers
             .get("x-forwarded-for")
             .and_then(|v| v.to_str().ok())
@@ -100,7 +126,7 @@ impl FromRequestParts<StateApp> for IpMasuk {
 
     async fn from_request_parts(parts: &mut Parts, app: &StateApp) -> Hasil<Self> {
         let koneksi = parts.extensions.get::<ConnectInfo<SocketAddr>>();
-        Ok(IpMasuk(ip_pengirim(&parts.headers, koneksi, app)))
+        Ok(IpMasuk(ip_pengirim(&parts.headers, koneksi, &app.konfigurasi)))
     }
 }
 
@@ -262,8 +288,12 @@ pub async fn masuk(
     let kunci_ip = format!("masuk-ip:{ip}");
     app.pembatas_ip.cek(&kunci_ip)?;
     let email = rapikan_email(&dto.email).map_err(|_| gagal())?;
+    // Per email+IP (ketat) dan per email dari semua IP (longgar): penyerang dari satu IP
+    // tidak bisa mengunci pemilik akun yang masuk dari jaringan lain.
+    let kunci_email_ip = format!("masuk-email-ip:{email}|{ip}");
     let kunci_email = format!("masuk-email:{email}");
-    app.pembatas.cek(&kunci_email)?;
+    app.pembatas.cek(&kunci_email_ip)?;
+    app.pembatas_akun.cek(&kunci_email)?;
 
     let data = akun::cari_email(&app.pool, &email).await?;
     // Tetap jalankan Argon2 walau email tidak ada, supaya waktunya sama.
@@ -276,12 +306,13 @@ pub async fn masuk(
 
     match data {
         Some(d) if cocok => {
-            app.pembatas.hapus(&kunci_email);
+            app.pembatas.hapus(&kunci_email_ip);
             Ok(Json(sesi_baru(&app, d.id, d.usaha_id).await?))
         }
         _ => {
             app.pembatas_ip.catat_gagal(&kunci_ip);
-            app.pembatas.catat_gagal(&kunci_email);
+            app.pembatas.catat_gagal(&kunci_email_ip);
+            app.pembatas_akun.catat_gagal(&kunci_email);
             Err(gagal())
         }
     }
@@ -461,7 +492,8 @@ pub async fn reset_sandi(
         return Err(gagal(&app));
     }
     app.pembatas.hapus(&kunci_email);
-    app.pembatas.hapus(&format!("masuk-email:{email}"));
+    app.pembatas_akun.hapus(&format!("masuk-email:{email}"));
+    app.pembatas.hapus(&format!("masuk-email-ip:{email}|{ip}"));
     tracing::info!("sandi akun #{} diatur ulang lewat email", data.id);
     Ok(Json(sesi_baru(&app, data.id, data.usaha_id).await?))
 }
@@ -515,6 +547,26 @@ pub async fn verifikasi(
 mod tests {
     use super::*;
     use axum::http::HeaderValue;
+
+    #[test]
+    fn ip_pengirim_sesuai_mode_proxy() {
+        use crate::api::Konfigurasi;
+        let koneksi = ConnectInfo(SocketAddr::from(([10, 0, 0, 9], 5000)));
+        let mut h = HeaderMap::new();
+        h.insert("x-forwarded-for", HeaderValue::from_static("6.6.6.6, 1.2.3.4"));
+        h.insert("cf-connecting-ip", HeaderValue::from_static("5.6.7.8"));
+        let langsung = Konfigurasi::default();
+        let caddy = Konfigurasi { di_belakang_proxy: true, ..Default::default() };
+        let cf = Konfigurasi { di_belakang_proxy: true, ip_cloudflare: true, ..Default::default() };
+        // Tanpa proxy: header diabaikan (bisa dipalsukan klien).
+        assert_eq!(ip_pengirim(&h, Some(&koneksi), &langsung), "10.0.0.9");
+        // Caddy: entri X-Forwarded-For paling kanan (yang ditambahkan proxy kita).
+        assert_eq!(ip_pengirim(&h, Some(&koneksi), &caddy), "1.2.3.4");
+        // Cloudflare: CF-Connecting-IP; jika tidak ada, kembali ke X-Forwarded-For.
+        assert_eq!(ip_pengirim(&h, Some(&koneksi), &cf), "5.6.7.8");
+        h.remove("cf-connecting-ip");
+        assert_eq!(ip_pengirim(&h, Some(&koneksi), &cf), "1.2.3.4");
+    }
 
     #[test]
     fn token_hanya_dari_bearer_yang_wajar() {

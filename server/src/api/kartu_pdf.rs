@@ -71,6 +71,7 @@ pub async fn kartu(
 ) -> Result<Response, TakarError> {
     let pro = usaha::pro_aktif(&mut *app.pool.acquire().await?, sesi.usaha_id, false).await?;
     paket::cek_ekspor_pdf(pro)?;
+    sesi.cek_kerja_berat(&app)?;
     let berkas = susun(&app, &sesi, id).await?;
     let (isi, nama) = berkas;
     Ok((

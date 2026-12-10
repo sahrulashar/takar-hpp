@@ -183,6 +183,19 @@ void main() {
     expect(find.text('Admin'), findsOneWidget);
   });
 
+  testWidgets('admin tanpa 2FA aktif: diberi petunjuk, data tidak dimuat', (
+    tester,
+  ) async {
+    final server = Server({
+      'GET /admin/2fa': (200, {'aktif': false, 'terverifikasi': false}),
+    });
+    await tester.pumpWidget(halamanAdmin(server));
+    await tunggu(tester);
+    expect(find.textContaining('takar_server admin-2fa'), findsOneWidget);
+    expect(find.byKey(const Key('kode-2fa')), findsNothing);
+    expect(server.masuk.map((r) => r.url.path), ['/api/admin/2fa']);
+  });
+
   testWidgets('halaman admin: ringkasan, cari, beri Pro, galat, jejak', (
     tester,
   ) async {
@@ -191,6 +204,8 @@ void main() {
     addTearDown(tester.view.reset);
 
     final server = Server({
+      'GET /admin/2fa': (200, {'aktif': true, 'terverifikasi': false}),
+      'POST /admin/2fa': (200, {'aktif': true, 'terverifikasi': true}),
       'GET /admin/ringkasan': (
         200,
         {
@@ -236,6 +251,21 @@ void main() {
     });
     await tester.pumpWidget(halamanAdmin(server));
     await tunggu(tester);
+
+    // Gerbang 2FA dulu: data admin belum dimuat sebelum kode benar.
+    expect(find.text('Verifikasi 2 langkah'), findsOneWidget);
+    expect(
+      server.masuk.where((r) => r.url.path == '/api/admin/ringkasan'),
+      isEmpty,
+    );
+    await tester.enterText(find.byKey(const Key('kode-2fa')), '123456');
+    await tester.pump();
+    await tester.tap(find.text('Lanjut'));
+    await tunggu(tester);
+    final kode = server.masuk.firstWhere(
+      (r) => r.method == 'POST' && r.url.path == '/api/admin/2fa',
+    );
+    expect(jsonDecode(kode.body), {'kode': '123456'});
 
     expect(find.text('12'), findsOneWidget);
     expect(find.text('Pro aktif'), findsOneWidget);

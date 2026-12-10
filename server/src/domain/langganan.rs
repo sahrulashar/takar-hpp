@@ -28,7 +28,7 @@ pub struct HakPro {
 
 /// Status yang masih memberi akses. CANCELED = berhenti diperpanjang, tapi tetap aktif
 /// sampai masa berlakunya habis.
-const STATUS_AKTIF: [&str; 3] = [
+pub const STATUS_AKTIF: [&str; 3] = [
     "SUBSCRIPTION_STATE_ACTIVE",
     "SUBSCRIPTION_STATE_IN_GRACE_PERIOD",
     "SUBSCRIPTION_STATE_CANCELED",

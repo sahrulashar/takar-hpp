@@ -18,6 +18,7 @@ pub mod pengaturan;
 pub mod referensi;
 pub mod resep;
 pub mod web_admin;
+pub mod web_publik;
 
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts};
@@ -47,20 +48,34 @@ pub use akun::Sesi;
 pub struct Konfigurasi {
     /// Server di belakang reverse proxy tepercaya (Caddy): IP diambil dari X-Forwarded-For.
     pub di_belakang_proxy: bool,
+    /// Di belakang Cloudflare (Tunnel): IP diambil dari `CF-Connecting-IP` yang diisi
+    /// Cloudflare, dengan cadangan X-Forwarded-For. `TAKAR_PROXY=cloudflare`.
+    pub ip_cloudflare: bool,
     /// Id produk langganan Google Play yang memberi Pro.
     pub produk_pro: Vec<String>,
+    /// applicationId Android (`TAKAR_PLAY_PAKET`), untuk mencocokkan notifikasi Google Play.
+    pub play_paket: String,
+    /// Rahasia di URL notifikasi Google Play (`TAKAR_PLAY_RTDN_KUNCI`). `None` = nonaktif.
+    pub rtdn_kunci: Option<String>,
 }
 
 #[derive(Clone)]
 pub struct StateApp {
     pub pool: MySqlPool,
     pub konfigurasi: Arc<Konfigurasi>,
-    /// Percobaan gagal per email/akun: 10 per 15 menit.
+    /// Percobaan gagal per email+IP (masuk) atau per akun (aksi lain): 10 per 15 menit.
     pub pembatas: Arc<PembatasPercobaan>,
+    /// Gagal masuk per email dari semua IP: 100 per 15 menit (rem serangan tersebar,
+    /// tanpa membuat pemilik akun mudah terkunci oleh satu penyerang).
+    pub pembatas_akun: Arc<PembatasPercobaan>,
     /// Percobaan per alamat IP: 30 per 15 menit.
     pub pembatas_ip: Arc<PembatasPercobaan>,
     /// Laporan galat per IP (app) / per rute (server): 20 per 15 menit.
     pub pembatas_galat: Arc<PembatasPercobaan>,
+    /// Semua permintaan yang sudah masuk, per akun: 300 per menit.
+    pub pembatas_permintaan: Arc<PembatasPercobaan>,
+    /// Pekerjaan berat per akun (PDF, backup, pulihkan): 30 per 10 menit.
+    pub pembatas_berat: Arc<PembatasPercobaan>,
     /// Batas Argon2 yang berjalan bersamaan.
     pub antrean_hash: Arc<Semaphore>,
     /// Pemeriksa pembelian Google Play. `None` = pembayaran belum dikonfigurasi.
@@ -76,8 +91,11 @@ impl StateApp {
             pool,
             konfigurasi: Arc::new(konfigurasi),
             pembatas: Arc::new(PembatasPercobaan::new(10, jendela)),
+            pembatas_akun: Arc::new(PembatasPercobaan::new(100, jendela)),
             pembatas_ip: Arc::new(PembatasPercobaan::new(30, jendela)),
             pembatas_galat: Arc::new(PembatasPercobaan::new(20, jendela)),
+            pembatas_permintaan: Arc::new(PembatasPercobaan::new(300, Duration::from_secs(60))),
+            pembatas_berat: Arc::new(PembatasPercobaan::new(30, Duration::from_secs(10 * 60))),
             antrean_hash: Arc::new(Semaphore::new(4)),
             play: None,
             email: Arc::new(EmailLog),
@@ -107,7 +125,9 @@ pub fn router(state: StateApp) -> Router {
         .route("/akun/verifikasi", post(akun::verifikasi))
         .route("/akun/verifikasi/kirim", post(akun::kirim_verifikasi))
         .route("/langganan/google", post(langganan::google))
+        .route("/langganan/rtdn", post(langganan::rtdn))
         .route("/galat", post(galat::lapor))
+        .route("/admin/2fa", get(admin::status_2fa).post(admin::verifikasi_2fa))
         .route("/admin/ringkasan", get(admin::ringkasan))
         .route("/admin/pengguna", get(admin::daftar_pengguna))
         .route("/admin/pengguna/{id}/pro", post(admin::atur_pro))
@@ -172,6 +192,12 @@ pub fn router(state: StateApp) -> Router {
         .route("/admin/", get(web_admin::halaman))
         .route("/admin/admin.js", get(web_admin::skrip))
         .route("/admin/admin.css", get(web_admin::gaya))
+        // Halaman publik (wajib untuk Google Play): privasi, syarat, hapus akun lewat web.
+        .route("/privasi", get(web_publik::privasi))
+        .route("/syarat", get(web_publik::syarat))
+        .route("/hapus-akun", get(web_publik::hapus_akun))
+        .route("/web/hapus-akun.js", get(web_publik::hapus_akun_js))
+        .route("/web/publik.css", get(web_publik::gaya))
         .fallback(tidak_dikenal)
         // Lapisan keamanan untuk semua respons.
         .layer(DefaultBodyLimit::max(BATAS_BODY))
@@ -223,6 +249,7 @@ impl IntoResponse for TakarError {
             KodeError::PembelianTidakSah => StatusCode::UNPROCESSABLE_ENTITY,
             KodeError::KodeTidakSah => StatusCode::UNPROCESSABLE_ENTITY,
             KodeError::EmailGagal => StatusCode::SERVICE_UNAVAILABLE,
+            KodeError::PerluKodeAdmin => StatusCode::FORBIDDEN,
             KodeError::PembayaranTidakTersedia => StatusCode::SERVICE_UNAVAILABLE,
         };
         let detail = status.is_server_error().then(|| galat::DetailGalat {

@@ -19,6 +19,11 @@ pub type MasaDepan<'a, T> = Pin<Box<dyn Future<Output = Hasil<T>> + Send + 'a>>;
 pub trait PemeriksaPlay: Send + Sync {
     fn periksa<'a>(&'a self, token: &'a str) -> MasaDepan<'a, LanggananPlay>;
     fn akui<'a>(&'a self, produk: &'a str, token: &'a str) -> MasaDepan<'a, ()>;
+    /// Pembelian yang dibatalkan, di-refund, atau di-chargeback dalam 30 hari terakhir
+    /// (Voided Purchases API): `(token pembelian, waktu dibatalkan dalam milidetik unix)`.
+    fn dibatalkan(&self) -> MasaDepan<'_, Vec<(String, i64)>> {
+        Box::pin(async { Ok(Vec::new()) })
+    }
 }
 
 #[derive(Deserialize)]
@@ -163,6 +168,27 @@ struct Baris {
     expiry_time: Option<String>,
 }
 
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct RespDibatalkan {
+    voided_purchases: Vec<Dibatalkan>,
+    token_pagination: Option<Halaman>,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Dibatalkan {
+    purchase_token: String,
+    /// Google mengirim angka int64 sebagai string JSON.
+    voided_time_millis: String,
+}
+
+#[derive(Deserialize, Default)]
+#[serde(rename_all = "camelCase", default)]
+struct Halaman {
+    next_page_token: Option<String>,
+}
+
 const API: &str = "https://androidpublisher.googleapis.com/androidpublisher/v3/applications";
 
 impl PemeriksaPlay for GooglePlay {
@@ -235,6 +261,48 @@ impl PemeriksaPlay for GooglePlay {
                     tidak_tersedia()
                 })?;
             Ok(())
+        })
+    }
+
+    fn dibatalkan(&self) -> MasaDepan<'_, Vec<(String, i64)>> {
+        Box::pin(async move {
+            let akses = self.token_akses().await?;
+            let url = format!("{API}/{}/purchases/voidedpurchases", self.paket);
+            let mut hasil = Vec::new();
+            let mut halaman: Option<String> = None;
+            // type=1: termasuk langganan. Tanpa startTime = 30 hari terakhir (batas Google).
+            for _ in 0..50 {
+                let mut alamat = reqwest::Url::parse(&url).map_err(|_| tidak_tersedia())?;
+                {
+                    let mut q = alamat.query_pairs_mut();
+                    q.append_pair("type", "1").append_pair("maxResults", "1000");
+                    if let Some(h) = &halaman {
+                        q.append_pair("token", h);
+                    }
+                }
+                let r: RespDibatalkan = self
+                    .http
+                    .get(alamat)
+                    .bearer_auth(&akses)
+                    .send()
+                    .await
+                    .and_then(|r| r.error_for_status())
+                    .map_err(|e| {
+                        tracing::error!("voided purchases Google Play: {e}");
+                        tidak_tersedia()
+                    })?
+                    .json()
+                    .await
+                    .map_err(|_| tidak_tersedia())?;
+                hasil.extend(r.voided_purchases.into_iter().filter_map(|v| {
+                    Some((v.purchase_token, v.voided_time_millis.parse().ok()?))
+                }));
+                halaman = r.token_pagination.and_then(|t| t.next_page_token);
+                if halaman.is_none() {
+                    break;
+                }
+            }
+            Ok(hasil)
         })
     }
 }

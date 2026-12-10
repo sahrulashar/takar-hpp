@@ -1,15 +1,20 @@
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:http/http.dart' as http;
+
+/// Alamat server Takar produksi (bawaan build rilis / Play Store).
+const String alamatProduksi = 'https://takar.sahrulashar.site';
 
 /// Alamat server Takar.
 ///
-/// Default `http://127.0.0.1:8080` dipakai saat pengembangan: HP tersambung USB
-/// dan port diteruskan ke PC dengan `adb reverse tcp:8080 tcp:8080`.
+/// Build rilis: [alamatProduksi]. Build debug: `http://127.0.0.1:8080`, untuk
+/// pengembangan: HP tersambung USB dan port diteruskan ke PC dengan
+/// `adb reverse tcp:8080 tcp:8080`.
 /// Ganti saat build: `flutter run --dart-define=API_URL=https://api.contoh.id`.
 const String alamatServer = String.fromEnvironment(
   'API_URL',
-  defaultValue: 'http://127.0.0.1:8080',
+  defaultValue: kReleaseMode ? alamatProduksi : 'http://127.0.0.1:8080',
 );
 
 /// Error dari server (format `{"kode": "...", "pesan": "..."}`) atau gangguan koneksi.

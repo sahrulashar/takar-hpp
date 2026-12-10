@@ -1,0 +1,80 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kebijakan Privasi · Takar</title>
+<link rel="stylesheet" href="/web/publik.css">
+</head>
+<body>
+<header class="kepala"><a class="logo" href="/privasi"><span class="logo-ikon">T</span>Takar</a></header>
+<main>
+<article class="kartu">
+<h1>Kebijakan Privasi</h1>
+<p class="redup">Berlaku sejak {{BERLAKU}}</p>
+
+<p>Takar adalah aplikasi kalkulator HPP dan resep untuk usaha makanan &amp; minuman, dikelola oleh
+<strong>{{PENGELOLA}}</strong> ("kami"). Kebijakan ini menjelaskan data apa yang kami kumpulkan, untuk apa,
+dengan siapa dibagikan, berapa lama disimpan, dan hak Anda atas data tersebut, sesuai
+Undang-Undang No. 27 Tahun 2022 tentang Pelindungan Data Pribadi.</p>
+
+<h2>1. Data yang kami kumpulkan</h2>
+<table>
+<tr><th>Data</th><th>Untuk apa</th></tr>
+<tr><td>Alamat email</td><td>Membuat akun, masuk, mengirim kode verifikasi dan kode lupa kata sandi.</td></tr>
+<tr><td>Kata sandi</td><td>Masuk ke akun. Kami hanya menyimpan hash Argon2id, bukan kata sandi aslinya.</td></tr>
+<tr><td>Nama usaha, bahan, harga beli, resep, harga jual, channel jual, biaya tetap, dan pengaturan</td><td>Menghitung HPP, harga jual, dan titik impas. Inilah isi utama aplikasi.</td></tr>
+<tr><td>Data langganan Google Play (token pembelian, produk, status, masa berlaku)</td><td>Memastikan langganan Pro sah dan masih aktif. Kami tidak menerima nomor kartu atau data pembayaran Anda.</td></tr>
+<tr><td>Laporan galat (pesan error, jejak program, versi aplikasi, platform, akun terkait)</td><td>Menemukan dan memperbaiki kerusakan aplikasi.</td></tr>
+<tr><td>Alamat IP dan waktu masuk terakhir</td><td>Keamanan: membatasi percobaan masuk yang mencurigakan. Alamat IP hanya disimpan sementara di memori server.</td></tr>
+</table>
+<p>Kami tidak memakai iklan, tidak melacak lokasi, dan tidak menjual data Anda.</p>
+
+<h2>2. Dasar pemrosesan</h2>
+<p>Data diproses untuk menjalankan layanan yang Anda minta (perjanjian), memenuhi kewajiban hukum,
+dan kepentingan sah kami menjaga keamanan layanan.</p>
+
+<h2>3. Pihak yang ikut memproses data</h2>
+<ul>
+<li><strong>Google Play</strong>: pembayaran dan pemeriksaan langganan Pro.</li>
+<li><strong>Resend</strong>: pengiriman email kode verifikasi dan lupa kata sandi (alamat email dan isi email).</li>
+<li><strong>Cloudflare</strong>: jaringan dan enkripsi HTTPS antara aplikasi dan server.</li>
+<li><strong>Penyedia server (VPS)</strong>: tempat server dan database Takar berjalan.</li>
+</ul>
+<p>Kami hanya membuka data kepada pihak lain jika diwajibkan oleh hukum.</p>
+
+<h2>4. Keamanan</h2>
+<p>Semua koneksi memakai HTTPS. Kata sandi disimpan sebagai hash, token login disimpan di penyimpanan
+aman HP, dan database tidak bisa diakses dari internet. Tidak ada sistem yang 100% aman; jika terjadi
+kebocoran data, kami akan memberi tahu Anda sesuai ketentuan hukum.</p>
+
+<h2>5. Lama penyimpanan</h2>
+<ul>
+<li>Data akun dan data usaha: selama akun aktif. Saat akun dihapus, semuanya langsung dihapus dari database.</li>
+<li>Salinan cadangan database: paling lama {{HARI_CADANGAN}} hari, lalu terhapus otomatis.</li>
+<li>Laporan galat: paling lama {{HARI_GALAT}} hari.</li>
+<li>Kode email: paling lama 15 menit.</li>
+<li>Catatan tindakan bantuan admin pada akun Anda (misalnya mengirim kode reset), berisi alamat email: disimpan untuk audit keamanan.</li>
+</ul>
+
+<h2>6. Hak Anda</h2>
+<ul>
+<li><strong>Melihat dan mengambil data</strong>: menu <em>Pengaturan → Backup data</em> di aplikasi mengunduh seluruh data usaha Anda.</li>
+<li><strong>Memperbaiki data</strong>: semua data bisa diubah langsung di aplikasi.</li>
+<li><strong>Menghapus akun dan data</strong>: di aplikasi (<em>Pengaturan → Akun → Hapus akun</em>) atau lewat halaman <a href="/hapus-akun">Hapus akun</a>.</li>
+<li><strong>Menarik persetujuan / mengajukan keberatan</strong>: hubungi kami di alamat di bawah.</li>
+</ul>
+
+<h2>7. Anak-anak</h2>
+<p>Takar ditujukan untuk pelaku usaha dan tidak ditujukan untuk anak di bawah 17 tahun.</p>
+
+<h2>8. Perubahan kebijakan</h2>
+<p>Jika kebijakan ini berubah, tanggal di atas diperbarui. Perubahan penting akan kami umumkan di aplikasi.</p>
+
+<h2>9. Kontak</h2>
+<p>Pertanyaan atau permintaan terkait data pribadi: <a href="mailto:{{KONTAK}}">{{KONTAK}}</a></p>
+</article>
+</main>
+<footer class="kaki"><a href="/privasi">Kebijakan Privasi</a><a href="/syarat">Syarat Layanan</a><a href="/hapus-akun">Hapus akun</a></footer>
+</body>
+</html>

@@ -3,10 +3,13 @@
 //! Konfigurasi dibaca dari environment / file `.env` (lihat `.env.example`):
 //! - `DATABASE_URL`       mis. `mysql://takar:PASSWORD@127.0.0.1:3306/takar`
 //! - `TAKAR_ALAMAT`       alamat server, default `127.0.0.1:8080`
-//! - `TAKAR_PROXY`        `1` jika di belakang reverse proxy (Caddy) yang mengisi X-Forwarded-For
+//! - `TAKAR_PROXY`        `1` = di belakang Caddy (X-Forwarded-For); `cloudflare` = lewat
+//!   Cloudflare Tunnel (CF-Connecting-IP)
 //! - `TAKAR_PLAY_PAKET`   applicationId Android, mis. `id.takar.takar`
 //! - `TAKAR_PLAY_KUNCI`   path berkas JSON service account Google Play
 //! - `TAKAR_PRODUK_PRO`   id produk langganan Pro, dipisah koma, mis. `takar_pro`
+//! - `TAKAR_PLAY_RTDN_KUNCI` rahasia acak (≥24 karakter) di URL notifikasi Google Play:
+//!   `https://DOMAIN/api/langganan/rtdn?kunci=RAHASIA`
 //! - `TAKAR_RESEND_KUNCI` API key Resend untuk mengirim email kode (kosong = hanya log)
 //! - `TAKAR_EMAIL_DARI`   pengirim email, mis. `Takar <noreply@domainmu.com>`
 //!
@@ -15,6 +18,7 @@
 //! - `takar_server pro <email> <hari>`         beri Pro manual (0 = cabut)
 //! - `takar_server tautkan <email> <usaha_id>` pindahkan data usaha lama ke akun
 //! - `takar_server admin <email> [cabut]`    jadikan / cabut admin (halaman admin di aplikasi)
+//! - `takar_server admin-2fa <email> [hapus]` buat (ulang) / hapus rahasia 2FA admin
 
 use std::net::SocketAddr;
 use std::sync::Arc;
@@ -51,14 +55,20 @@ async fn main() -> Result<(), Galat> {
 
     let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
     let konfigurasi = Konfigurasi {
-        di_belakang_proxy: env("TAKAR_PROXY").is_some_and(|v| v == "1"),
+        di_belakang_proxy: env("TAKAR_PROXY").is_some_and(|v| v == "1" || v == "cloudflare"),
+        ip_cloudflare: env("TAKAR_PROXY").is_some_and(|v| v == "cloudflare"),
         produk_pro: env("TAKAR_PRODUK_PRO")
             .unwrap_or_default()
             .split(',')
             .map(|s| s.trim().to_string())
             .filter(|s| !s.is_empty())
             .collect(),
+        play_paket: env("TAKAR_PLAY_PAKET").unwrap_or_default(),
+        rtdn_kunci: env("TAKAR_PLAY_RTDN_KUNCI"),
     };
+    if konfigurasi.rtdn_kunci.as_ref().is_some_and(|k| k.len() < 24) {
+        return Err("TAKAR_PLAY_RTDN_KUNCI minimal 24 karakter acak".into());
+    }
     let mut state = StateApp::new(pool, konfigurasi);
     match (env("TAKAR_PLAY_PAKET"), env("TAKAR_PLAY_KUNCI")) {
         (Some(paket), Some(berkas)) => {
@@ -69,6 +79,12 @@ async fn main() -> Result<(), Galat> {
                 return Err("TAKAR_PRODUK_PRO wajib diisi jika Google Play aktif".into());
             }
             tracing::info!("Pembayaran Google Play aktif untuk {paket}");
+            if state.konfigurasi.rtdn_kunci.is_none() {
+                tracing::warn!(
+                    "TAKAR_PLAY_RTDN_KUNCI belum diisi: pembayaran tertunda & perpanjangan baru \
+                     tercatat saat aplikasi dibuka"
+                );
+            }
         }
         _ => tracing::warn!("Pembayaran Google Play belum diatur (Pro hanya lewat perintah admin)"),
     }
@@ -81,6 +97,13 @@ async fn main() -> Result<(), Galat> {
         (Some(_), None) => return Err("TAKAR_EMAIL_DARI wajib diisi jika TAKAR_RESEND_KUNCI diisi".into()),
         _ => tracing::warn!("Email belum diatur: kode lupa sandi/verifikasi hanya ditulis di log"),
     }
+
+    if env("TAKAR_KONTAK").is_none() {
+        tracing::warn!("TAKAR_KONTAK belum diisi: halaman /privasi & /hapus-akun memakai email kontak contoh");
+    }
+
+    // Refund / chargeback di Google Play diperiksa setiap jam supaya Pro-nya ikut dicabut.
+    takar_server::api::langganan::pantau_pembatalan(state.clone());
 
     let alamat = env("TAKAR_ALAMAT").unwrap_or_else(|| "127.0.0.1:8080".into());
     let listener = tokio::net::TcpListener::bind(&alamat).await?;
@@ -99,7 +122,8 @@ async fn main() -> Result<(), Galat> {
 
 async fn perintah(pool: &sqlx::MySqlPool, argumen: &[String]) -> Result<(), Galat> {
     let pakai = "Perintah: `akun-baru <email> [usaha_id]`, `pro <email> <hari>`, \
-                 `tautkan <email> <usaha_id>`, `contoh <email>`, atau `admin <email> [cabut]`";
+                 `tautkan <email> <usaha_id>`, `contoh <email>`, `admin <email> [cabut]`, \
+                  atau `admin-2fa <email> [hapus]`";
     match argumen {
         [p, email, sisa @ ..] if p == "akun-baru" && sisa.len() <= 1 => {
             let email = keamanan::rapikan_email(email).map_err(|e| e.pesan)?;
@@ -148,11 +172,31 @@ async fn perintah(pool: &sqlx::MySqlPool, argumen: &[String]) -> Result<(), Gala
             println!(
                 "{email} {}",
                 if jadi_admin {
-                    "sekarang admin. Buka Pengaturan → Admin di aplikasi (muat ulang akun dulu)."
+                    "sekarang admin. Aktifkan 2FA dulu: `takar_server admin-2fa <email>`, lalu buka \
+                     Pengaturan → Admin di aplikasi."
                 } else {
                     "bukan admin lagi."
                 }
             );
+        }
+        [p, email, sisa @ ..] if p == "admin-2fa" && (sisa.is_empty() || sisa == ["hapus"]) => {
+            let email = email.trim().to_lowercase();
+            if sisa.is_empty() {
+                let rahasia = keamanan::buat_rahasia_totp();
+                db::admin::atur_totp(pool, &email, Some(&rahasia))
+                    .await
+                    .map_err(|e| e.pesan)?;
+                println!("2FA admin untuk {email} dibuat. Kode lama (jika ada) tidak berlaku lagi.");
+                println!("Tambahkan ke aplikasi authenticator (Google Authenticator, Aegis, 2FAS, ...):");
+                println!("  Kunci (ketik manual): {}", keamanan::base32(&rahasia));
+                println!("  Atau ubah alamat ini jadi QR lalu pindai: {}", keamanan::uri_totp(&email, &rahasia));
+                println!("Jangan simpan kunci ini di tempat lain selain aplikasi authenticator.");
+            } else {
+                db::admin::atur_totp(pool, &email, None)
+                    .await
+                    .map_err(|e| e.pesan)?;
+                println!("2FA admin {email} dihapus: halaman admin terkunci sampai `admin-2fa {email}` dijalankan lagi.");
+            }
         }
         [p, email] if p == "contoh" => {
             let email = email.trim().to_lowercase();

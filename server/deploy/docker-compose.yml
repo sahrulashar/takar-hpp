@@ -9,10 +9,18 @@
 #   cp .env.example .env      # isi semua nilai
 #   docker compose up -d --build
 #   docker network connect takar_tunnel <nama-container-cloudflared>
+# Log container dibatasi (10 MB × 5 berkas) supaya disk VPS tidak penuh.
+x-log: &log
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "5"
+
 services:
   mysql:
     image: mysql:8.4
     restart: unless-stopped
+    logging: *log
     environment:
       MYSQL_DATABASE: takar
       MYSQL_USER: takar
@@ -29,17 +37,24 @@ services:
   takar:
     build: ..
     restart: unless-stopped
+    logging: *log
     depends_on:
       mysql:
         condition: service_healthy
     environment:
       DATABASE_URL: mysql://takar:${MYSQL_PASSWORD}@mysql:3306/takar
-      TAKAR_PROXY: "1"
+      # cloudflare = lewat Cloudflare Tunnel (IP dari CF-Connecting-IP); 1 = lewat Caddy.
+      TAKAR_PROXY: ${TAKAR_PROXY:-cloudflare}
       TAKAR_PLAY_PAKET: ${TAKAR_PLAY_PAKET:-}
       TAKAR_PLAY_KUNCI: ${TAKAR_PLAY_KUNCI:-}
       TAKAR_PRODUK_PRO: ${TAKAR_PRODUK_PRO:-}
+      TAKAR_PLAY_RTDN_KUNCI: ${TAKAR_PLAY_RTDN_KUNCI:-}
       TAKAR_RESEND_KUNCI: ${TAKAR_RESEND_KUNCI:-}
       TAKAR_EMAIL_DARI: ${TAKAR_EMAIL_DARI:-}
+      TAKAR_PENGELOLA: ${TAKAR_PENGELOLA:-}
+      TAKAR_KONTAK: ${TAKAR_KONTAK:-}
+      TAKAR_BERLAKU: ${TAKAR_BERLAKU:-}
+      CADANGAN_SIMPAN_HARI: ${CADANGAN_SIMPAN_HARI:-14}
     volumes:
       - ./rahasia:/rahasia:ro
     read_only: true
@@ -52,10 +67,30 @@ services:
       tunnel:
         aliases: [takar-api]
 
+  # Backup database harian ke ./cadangan-db (lihat cadangan-db.sh). Salin folder itu
+  # ke luar VPS secara rutin: backup yang hanya ada di VPS ikut hilang jika VPS rusak.
+  cadangan-db:
+    image: mysql:8.4
+    restart: unless-stopped
+    logging: *log
+    depends_on:
+      mysql:
+        condition: service_healthy
+    entrypoint: ["sh", "/cadangan-db.sh"]
+    environment:
+      MYSQL_PWD: ${MYSQL_PASSWORD}
+      CADANGAN_JAM: ${CADANGAN_JAM:-19}
+      CADANGAN_SIMPAN_HARI: ${CADANGAN_SIMPAN_HARI:-14}
+    volumes:
+      - ./cadangan-db.sh:/cadangan-db.sh:ro
+      - ./cadangan-db:/cadangan
+    networks: [dalam]
+
   caddy:
     image: caddy:2
     profiles: [caddy]
     restart: unless-stopped
+    logging: *log
     depends_on: [takar]
     ports:
       - "80:80"

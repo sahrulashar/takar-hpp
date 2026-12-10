@@ -253,10 +253,45 @@ fn konteks<T>(hasil: Hasil<T>, jenis: &str, nama: &str) -> Hasil<T> {
 }
 
 /// Validasi seluruh isi cadangan tanpa menyentuh database.
+/// Batas isi berkas cadangan. Jauh di atas pemakaian wajar satu usaha, tapi mencegah
+/// berkas 20 MB berisi ratusan ribu baris membebani database dalam satu transaksi.
+pub const MAKS_BAHAN: usize = 3000;
+pub const MAKS_RESEP: usize = 2000;
+pub const MAKS_CHANNEL: usize = 50;
+pub const MAKS_RIWAYAT_PER_BAHAN: usize = 1000;
+pub const MAKS_ITEM_PER_RESEP: usize = 300;
+pub const MAKS_BIAYA_PER_RESEP: usize = 100;
+
+fn cek_ukuran(c: &Cadangan) -> Hasil<()> {
+    let lewat = |apa: &str, maks: usize| {
+        Err(salah(format!("Cadangan terlalu besar: {apa} lebih dari {maks}")))
+    };
+    if c.bahan.len() > MAKS_BAHAN {
+        return lewat("jumlah bahan", MAKS_BAHAN);
+    }
+    if c.resep.len() > MAKS_RESEP {
+        return lewat("jumlah resep", MAKS_RESEP);
+    }
+    if c.channel.len() > MAKS_CHANNEL {
+        return lewat("jumlah channel", MAKS_CHANNEL);
+    }
+    if c.bahan.iter().any(|b| b.riwayat.len() > MAKS_RIWAYAT_PER_BAHAN) {
+        return lewat("riwayat harga satu bahan", MAKS_RIWAYAT_PER_BAHAN);
+    }
+    if c.resep.iter().any(|r| r.item.len() > MAKS_ITEM_PER_RESEP) {
+        return lewat("isi satu resep", MAKS_ITEM_PER_RESEP);
+    }
+    if c.resep.iter().any(|r| r.biaya_lain.len() > MAKS_BIAYA_PER_RESEP) {
+        return lewat("biaya lain satu resep", MAKS_BIAYA_PER_RESEP);
+    }
+    Ok(())
+}
+
 fn validasi(c: &Cadangan) -> Hasil<Rapi> {
     if c.format != FORMAT {
         return Err(salah("Berkas ini bukan cadangan Takar"));
     }
+    cek_ukuran(c)?;
     if c.versi > VERSI {
         return Err(salah(
             "Cadangan ini dibuat oleh versi Takar yang lebih baru. Perbarui aplikasinya dulu",

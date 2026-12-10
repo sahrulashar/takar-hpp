@@ -5,6 +5,7 @@ COPY Cargo.toml Cargo.lock ./
 COPY src ./src
 COPY migrations ./migrations
 COPY admin_web ./admin_web
+COPY web ./web
 RUN cargo build --release --locked --bin takar_server
 
 FROM debian:bookworm-slim

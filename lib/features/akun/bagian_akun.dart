@@ -7,13 +7,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../app/theme.dart';
 import '../../core/desain.dart';
+import '../../core/halaman_web.dart';
 import '../../core/sesi.dart';
 import '../../core/takar_repo.dart';
 import '../../core/widgets.dart';
 import '../pengaturan/menu.dart';
 
 /// Bagian "Akun" di halaman Pengaturan: profil, Pro, keamanan, tentang,
-/// dan hapus akun. [tambahan] disisipkan sebelum "Hapus akun".
+/// dan hapus akun. [tambahan] disisipkan sebelum bagian "Tentang".
 class BagianAkun extends ConsumerWidget {
   const BagianAkun({super.key, this.tambahan});
 
@@ -134,6 +135,25 @@ class BagianAkun extends ConsumerWidget {
           ],
         ),
         ?tambahan,
+        const JudulMenu('Tentang'),
+        KartuMenu(
+          children: [
+            BarisMenu(
+              ikon: LucideIcons.shieldCheck,
+              warna: TileWarna.lime,
+              judul: HalamanWeb.privasi.judul,
+              ikonKanan: LucideIcons.externalLink,
+              onTap: () => bukaHalamanWeb(context, ref, HalamanWeb.privasi),
+            ),
+            BarisMenu(
+              ikon: LucideIcons.fileText,
+              warna: TileWarna.kuning,
+              judul: HalamanWeb.syarat.judul,
+              ikonKanan: LucideIcons.externalLink,
+              onTap: () => bukaHalamanWeb(context, ref, HalamanWeb.syarat),
+            ),
+          ],
+        ),
         const SizedBox(height: 20),
         KartuMenu(
           children: [

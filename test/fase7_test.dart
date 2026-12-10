@@ -112,6 +112,7 @@ Future<void> tunggu(WidgetTester tester) async {
 class TokoTiruan implements TokoLangganan {
   final aliran = StreamController<List<PembelianMasuk>>.broadcast();
   final selesai = <String>[];
+  final dipulihkan = <String>[];
 
   @override
   Stream<List<PembelianMasuk>> get pembelian => aliran.stream;
@@ -124,7 +125,7 @@ class TokoTiruan implements TokoLangganan {
   Future<void> beli(ProdukPro produk, String idTagihan) async {}
 
   @override
-  Future<void> pulihkan(String idTagihan) async {}
+  Future<void> pulihkan(String idTagihan) async => dipulihkan.add(idTagihan);
 
   @override
   Future<void> selesaikan(PembelianMasuk p) async => selesai.add(p.token);
@@ -480,6 +481,50 @@ void main() {
       ]);
       await pumpEventQueue();
       expect(server.masuk.length, sebelum);
+    },
+  );
+
+  test(
+    'pulihkan diam-diam: sekali per akun, penolakan server tidak jadi galat',
+    () async {
+      final server = Server({
+        'POST /langganan/google': (
+          422,
+          {
+            'kode': 'PEMBELIAN_TIDAK_SAH',
+            'pesan': 'Pembelian ini bukan milik akun yang sedang masuk',
+          },
+        ),
+      });
+      final toko = TokoTiruan();
+      final c = ProviderContainer(
+        overrides: [
+          server.repo,
+          tokenAwalProvider.overrideWithValue('t'),
+          tokoLanggananProvider.overrideWithValue(toko),
+        ],
+      );
+      addTearDown(c.dispose);
+      c.listen(pengelolaLanggananProvider, (_, _) {});
+      final pengelola = c.read(pengelolaLanggananProvider.notifier);
+
+      await pengelola.pulihkanDiam('tagihan-1');
+      await pengelola.pulihkanDiam('tagihan-1');
+      expect(toko.dipulihkan, ['tagihan-1']);
+
+      // Langganan milik akun Takar lain di akun Google yang sama: diam saja.
+      toko.aliran.add([
+        const PembelianMasuk(
+          produkId: idProdukPro,
+          token: 'token-orang',
+          status: StatusBeli.berhasil,
+          perluDiselesaikan: true,
+        ),
+      ]);
+      await pumpEventQueue();
+      expect(server.masuk.single.url.path, '/api/langganan/google');
+      expect(c.read(pengelolaLanggananProvider).galat, isFalse);
+      expect(toko.selesai, isEmpty);
     },
   );
 }

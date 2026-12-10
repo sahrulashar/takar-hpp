@@ -134,6 +134,86 @@ pub fn hash_kode(pengguna_id: i64, tujuan: &str, kode: &str) -> [u8; 32] {
     Sha256::digest(format!("takar-kode:{pengguna_id}:{tujuan}:{}", kode.trim()).as_bytes()).into()
 }
 
+/// Langkah waktu TOTP (RFC 6238): 30 detik.
+pub const TOTP_DETIK: u64 = 30;
+
+/// Rahasia TOTP baru (160 bit, panjang yang dianjurkan RFC 4226).
+pub fn buat_rahasia_totp() -> [u8; 20] {
+    acak::<20>()
+}
+
+/// Base32 (RFC 4648, tanpa padding): format rahasia yang diketik/di-scan ke aplikasi authenticator.
+pub fn base32(data: &[u8]) -> String {
+    const ABJAD: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let mut hasil = String::new();
+    let (mut sisa, mut bit) = (0u32, 0u32);
+    for &b in data {
+        sisa = (sisa << 8) | u32::from(b);
+        bit += 8;
+        while bit >= 5 {
+            bit -= 5;
+            hasil.push(ABJAD[((sisa >> bit) & 31) as usize] as char);
+        }
+    }
+    if bit > 0 {
+        hasil.push(ABJAD[((sisa << (5 - bit)) & 31) as usize] as char);
+    }
+    hasil
+}
+
+/// Kode TOTP 6 angka untuk langkah waktu `langkah` (HMAC-SHA1, RFC 6238).
+pub fn kode_totp(rahasia: &[u8], langkah: u64) -> String {
+    use hmac::{KeyInit, Mac};
+    let mut mac = hmac::Hmac::<sha1::Sha1>::new_from_slice(rahasia)
+        .expect("HMAC menerima kunci sepanjang apa pun");
+    mac.update(&langkah.to_be_bytes());
+    let h = mac.finalize().into_bytes();
+    let o = (h[h.len() - 1] & 0x0f) as usize;
+    let n = u32::from_be_bytes([h[o] & 0x7f, h[o + 1], h[o + 2], h[o + 3]]);
+    format!("{:06}", n % 1_000_000)
+}
+
+/// Cocokkan kode TOTP pada waktu `detik_unix`, dengan toleransi jam ±1 langkah (±30 detik).
+/// Kode dari langkah yang sudah pernah dipakai (`<= langkah_terakhir`) ditolak supaya tidak
+/// bisa dipakai ulang. Mengembalikan langkah yang cocok.
+pub fn cocokkan_totp(
+    rahasia: &[u8],
+    kode: &str,
+    detik_unix: u64,
+    langkah_terakhir: Option<i64>,
+) -> Option<u64> {
+    use subtle::ConstantTimeEq;
+    let kode = kode.trim();
+    if kode.len() != 6 || !kode.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    let sekarang = detik_unix / TOTP_DETIK;
+    let mut cocok = None;
+    for langkah in [sekarang.saturating_sub(1), sekarang, sekarang + 1] {
+        let benar: bool = kode_totp(rahasia, langkah).as_bytes().ct_eq(kode.as_bytes()).into();
+        let baru = langkah_terakhir.is_none_or(|t| langkah as i64 > t);
+        if benar && baru {
+            cocok = Some(langkah);
+        }
+    }
+    cocok
+}
+
+/// Alamat `otpauth://` untuk dipindai aplikasi authenticator (Google Authenticator, Aegis, dll.).
+pub fn uri_totp(email: &str, rahasia: &[u8]) -> String {
+    let label: String = email
+        .bytes()
+        .map(|b| match b {
+            b'A'..=b'Z' | b'a'..=b'z' | b'0'..=b'9' | b'.' | b'-' | b'_' | b'@' => (b as char).to_string(),
+            _ => format!("%{b:02X}"),
+        })
+        .collect();
+    format!(
+        "otpauth://totp/Takar%20Admin:{label}?secret={}&issuer=Takar%20Admin&algorithm=SHA1&digits=6&period=30",
+        base32(rahasia)
+    )
+}
+
 /// Pembatas percobaan gagal per kunci (email atau IP) dalam satu jendela waktu.
 pub struct PembatasPercobaan {
     maks: u32,
@@ -199,6 +279,32 @@ mod tests {
         assert_eq!(hash_kode(1, "RESET", "123456"), hash_kode(1, "RESET", " 123456 "));
         assert_ne!(hash_kode(1, "RESET", "123456"), hash_kode(1, "VERIFIKASI", "123456"));
         assert_ne!(hash_kode(1, "RESET", "123456"), hash_kode(2, "RESET", "123456"));
+    }
+
+    #[test]
+    fn totp_sesuai_rfc_6238() {
+        // Vektor uji RFC 6238 (SHA1, rahasia "12345678901234567890"), 6 angka terakhir.
+        let r = b"12345678901234567890";
+        assert_eq!(kode_totp(r, 59 / 30), "287082");
+        assert_eq!(kode_totp(r, 1111111109 / 30), "081804");
+        assert_eq!(kode_totp(r, 1234567890 / 30), "005924");
+        assert_eq!(base32(b"foobar"), "MZXW6YTBOI");
+        assert_eq!(base32(r), "GEZDGNBVGY3TQOJQGEZDGNBVGY3TQOJQ");
+    }
+
+    #[test]
+    fn totp_toleransi_jam_dan_tidak_bisa_diulang() {
+        let r = buat_rahasia_totp();
+        let t = 1_800_000_000u64;
+        let langkah = t / 30;
+        let kode = kode_totp(&r, langkah);
+        assert_eq!(cocokkan_totp(&r, &kode, t, None), Some(langkah));
+        assert_eq!(cocokkan_totp(&r, &format!(" {kode} "), t + 30, None), Some(langkah));
+        assert_eq!(cocokkan_totp(&r, &kode, t + 90, None), None, "terlalu lama");
+        assert_eq!(cocokkan_totp(&r, &kode, t, Some(langkah as i64)), None, "sudah dipakai");
+        assert_eq!(cocokkan_totp(&r, "12345", t, None), None);
+        assert_eq!(cocokkan_totp(&r, "abcdef", t, None), None);
+        assert!(uri_totp("ani+1@takar.id", &r).starts_with("otpauth://totp/Takar%20Admin:ani%2B1@takar.id?secret="));
     }
 
     #[test]

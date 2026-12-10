@@ -5,11 +5,14 @@
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		-Server
 	}
-	# Hanya /api yang diteruskan ke server Takar.
-	handle /api/* {
+	# Hanya API, web admin, dan halaman publik (privasi, syarat, hapus akun) yang diteruskan.
+	@takar path /api/* /admin /admin/* /privasi /syarat /hapus-akun /web/*
+	handle @takar {
 		# Ganti X-Forwarded-For dengan IP asli pengirim supaya tidak bisa dipalsukan.
 		reverse_proxy takar:8080 {
 			header_up X-Forwarded-For {remote_host}
+			# Header ini hanya sah jika diisi Cloudflare; buang kiriman klien.
+			header_up -Cf-Connecting-Ip
 		}
 	}
 	handle {

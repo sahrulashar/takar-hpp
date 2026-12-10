@@ -28,6 +28,23 @@
     </section>
   </main>
 
+  <!-- Kode 2FA -->
+  <main id="layar-kode" class="masuk" hidden>
+    <section class="kartu-masuk">
+      <div class="logo"><span class="logo-ikon">T</span> Takar <span class="label-admin">Admin</span></div>
+      <h1>Kode 2FA</h1>
+      <p class="redup" id="kode-keterangan">Masukkan kode 6 angka dari aplikasi authenticator.</p>
+      <form id="form-kode" autocomplete="off">
+        <label>Kode
+          <input id="kode-2fa" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" maxlength="6" required>
+        </label>
+        <button type="submit" class="tombol utama" id="tombol-kode">Lanjut</button>
+        <button type="button" class="tombol garis" id="kode-keluar">Keluar</button>
+        <p id="kode-galat" class="galat" role="alert"></p>
+      </form>
+    </section>
+  </main>
+
   <!-- Utama -->
   <div id="layar-utama" hidden>
     <header class="atas">

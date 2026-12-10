@@ -57,6 +57,10 @@ async function api(metode, path, body) {
     tampilkanMasuk('Sesi berakhir. Silakan masuk lagi.');
     throw new GalatApi(401, 'Sesi berakhir.');
   }
+  if (res.status === 403 && data && data.kode === 'PERLU_KODE_ADMIN' && path !== '/admin/2fa') {
+    tampilkanKode(data.pesan);
+    throw new GalatApi(403, data.pesan);
+  }
   if (!res.ok) throw new GalatApi(res.status, (data && data.pesan) || 'Gagal (HTTP ' + res.status + ')');
   return data;
 }
@@ -79,6 +83,7 @@ function waktuLalu(iso) {
 const LABEL_AKSI = {
   BERI_PRO: 'Beri Pro', CABUT_PRO: 'Cabut Pro', KELUARKAN: 'Keluarkan dari semua HP',
   KIRIM_RESET: 'Kirim kode reset sandi', HAPUS_GALAT: 'Kosongkan laporan galat',
+  MASUK_2FA: 'Masuk admin (2FA)',
 };
 
 function lencana(p) {
@@ -97,6 +102,7 @@ function lupakanSesi() {
 
 function tampilkanMasuk(pesan = '') {
   $('layar-utama').hidden = true;
+  $('layar-kode').hidden = true;
   $('layar-masuk').hidden = false;
   $('masuk-galat').textContent = pesan;
   $('masuk-sandi').value = '';
@@ -132,6 +138,33 @@ async function masuk(ev) {
   }
 }
 
+// ---------- 2FA ----------
+function tampilkanKode(pesan = '') {
+  $('layar-utama').hidden = true;
+  $('layar-masuk').hidden = true;
+  $('layar-kode').hidden = false;
+  if (pesan) $('kode-keterangan').textContent = pesan;
+  $('kode-galat').textContent = '';
+  $('kode-2fa').value = '';
+  $('kode-2fa').focus();
+}
+
+async function kirimKode(ev) {
+  ev.preventDefault();
+  const tombol = $('tombol-kode');
+  tombol.disabled = true;
+  $('kode-galat').textContent = '';
+  try {
+    await api('POST', '/admin/2fa', { kode: $('kode-2fa').value.trim() });
+    $('kode-2fa').value = '';
+    await mulai();
+  } catch (e) {
+    $('kode-galat').textContent = e.message;
+  } finally {
+    tombol.disabled = false;
+  }
+}
+
 async function keluar() {
   await api('POST', '/akun/keluar', {}).catch(() => {});
   lupakanSesi();
@@ -151,7 +184,19 @@ async function mulai() {
     lupakanSesi();
     return tampilkanMasuk('Akun ini bukan admin.');
   }
+  let dua;
+  try {
+    dua = await api('GET', '/admin/2fa');
+  } catch (e) {
+    if (e.status !== 401) tampilkanMasuk(e.message);
+    return;
+  }
+  if (!dua.aktif) {
+    return tampilkanMasuk('2FA admin belum aktif. Jalankan di server: takar_server admin-2fa ' + akun.email);
+  }
+  if (!dua.terverifikasi) return tampilkanKode();
   $('email-admin').textContent = akun.email;
+  $('layar-kode').hidden = true;
   $('layar-masuk').hidden = true;
   $('layar-utama').hidden = false;
   muatRingkasan();
@@ -338,6 +383,8 @@ function pilihTab(nama) {
 
 document.addEventListener('DOMContentLoaded', () => {
   $('form-masuk').addEventListener('submit', masuk);
+  $('form-kode').addEventListener('submit', kirimKode);
+  $('kode-keluar').addEventListener('click', keluar);
   $('tombol-keluar').addEventListener('click', keluar);
   document.querySelectorAll('.tab button').forEach((b) => b.addEventListener('click', () => pilihTab(b.dataset.tab)));
   let jeda;

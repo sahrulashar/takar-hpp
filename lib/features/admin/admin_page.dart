@@ -41,18 +41,70 @@ String _tanggalJam(DateTime t) =>
 
 /// Halaman admin: pengguna, laporan galat, dan jejak tindakan admin.
 /// Hanya muncul untuk akun admin (server tetap menolak akun lain).
-class AdminPage extends StatefulWidget {
+class AdminPage extends ConsumerStatefulWidget {
   const AdminPage({super.key});
 
   @override
-  State<AdminPage> createState() => _AdminPageState();
+  ConsumerState<AdminPage> createState() => _AdminPageState();
 }
 
-class _AdminPageState extends State<AdminPage> {
+class _AdminPageState extends ConsumerState<AdminPage> {
   int _tab = 0;
+
+  /// `null` = sedang memeriksa 2FA.
+  ({bool aktif, bool terverifikasi})? _dua;
+  Object? _galatDua;
+
+  @override
+  void initState() {
+    super.initState();
+    _periksa2fa();
+  }
+
+  Future<void> _periksa2fa() async {
+    setState(() {
+      _dua = null;
+      _galatDua = null;
+    });
+    try {
+      final s = await ref.read(repoProvider).status2faAdmin();
+      if (mounted) setState(() => _dua = s);
+    } catch (e) {
+      if (mounted) setState(() => _galatDua = e);
+    }
+  }
 
   @override
   Widget build(BuildContext context) {
+    final dua = _dua;
+    if (dua == null || !dua.terverifikasi) {
+      return Scaffold(
+        backgroundColor: AppColors.page,
+        body: SafeArea(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.stretch,
+            children: [
+              const Padding(
+                padding: EdgeInsets.fromLTRB(16, 8, 16, 12),
+                child: KepalaHalaman(judul: 'Admin'),
+              ),
+              Expanded(
+                child: _galatDua != null
+                    ? TampilanGalat(galat: _galatDua!, onCoba: _periksa2fa)
+                    : dua == null
+                    ? const Center(child: CircularProgressIndicator())
+                    : _Gerbang2fa(
+                        aktif: dua.aktif,
+                        onLolos: () => setState(
+                          () => _dua = (aktif: true, terverifikasi: true),
+                        ),
+                      ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
     return Scaffold(
       backgroundColor: AppColors.page,
       body: SafeArea(
@@ -900,12 +952,103 @@ class _BarisGalat extends StatelessWidget {
 
 // ───────────────────────────── Jejak ─────────────────────────────
 
+/// Minta kode 2FA (TOTP) sebelum data admin dibuka.
+class _Gerbang2fa extends ConsumerStatefulWidget {
+  const _Gerbang2fa({required this.aktif, required this.onLolos});
+
+  final bool aktif;
+  final VoidCallback onLolos;
+
+  @override
+  ConsumerState<_Gerbang2fa> createState() => _Gerbang2faState();
+}
+
+class _Gerbang2faState extends ConsumerState<_Gerbang2fa> {
+  final _kode = TextEditingController();
+  bool _proses = false;
+
+  @override
+  void dispose() {
+    _kode.dispose();
+    super.dispose();
+  }
+
+  Future<void> _kirim() async {
+    if (_kode.text.trim().length != 6 || _proses) return;
+    setState(() => _proses = true);
+    try {
+      await ref.read(repoProvider).verifikasi2faAdmin(_kode.text.trim());
+      if (mounted) widget.onLolos();
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _proses = false);
+      _kode.clear();
+      tampilkanPesan(context, pesanGalat(e), galat: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListView(
+      padding: const EdgeInsets.all(24),
+      children: [
+        Icon(LucideIcons.shieldCheck, size: 48, color: AppColors.ink),
+        const SizedBox(height: 16),
+        Text(
+          'Verifikasi 2 langkah',
+          textAlign: TextAlign.center,
+          style: gayaJudul(size: 22),
+        ),
+        const SizedBox(height: 8),
+        if (!widget.aktif)
+          Text(
+            '2FA admin belum aktif. Jalankan di server:\n'
+            'takar_server admin-2fa <email>\n'
+            'lalu tambahkan kuncinya ke aplikasi authenticator.',
+            textAlign: TextAlign.center,
+            style: gayaTeks(size: 14, color: AppColors.muted),
+          )
+        else ...[
+          Text(
+            'Masukkan kode 6 angka dari aplikasi authenticator.',
+            textAlign: TextAlign.center,
+            style: gayaTeks(size: 14, color: AppColors.muted),
+          ),
+          const SizedBox(height: 20),
+          TextField(
+            key: const Key('kode-2fa'),
+            controller: _kode,
+            autofocus: true,
+            keyboardType: TextInputType.number,
+            textAlign: TextAlign.center,
+            autofillHints: const [AutofillHints.oneTimeCode],
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(6),
+            ],
+            style: gayaTeks(size: 24, weight: FontWeight.w800),
+            decoration: const InputDecoration(hintText: '000000'),
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => _kirim(),
+          ),
+          const SizedBox(height: 16),
+          FilledButton(
+            onPressed: _proses || _kode.text.trim().length != 6 ? null : _kirim,
+            child: Text(_proses ? 'Memeriksa…' : 'Lanjut'),
+          ),
+        ],
+      ],
+    );
+  }
+}
+
 String labelAksi(String aksi) => switch (aksi) {
   'BERI_PRO' => 'Beri Pro',
   'CABUT_PRO' => 'Cabut Pro',
   'KELUARKAN' => 'Keluarkan dari semua HP',
   'KIRIM_RESET' => 'Kirim kode reset sandi',
   'HAPUS_GALAT' => 'Kosongkan laporan galat',
+  'MASUK_2FA' => 'Masuk admin (2FA)',
   _ => aksi,
 };
 

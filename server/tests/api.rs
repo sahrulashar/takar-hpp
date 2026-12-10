@@ -1175,6 +1175,7 @@ mod play_palsu {
     pub struct PlayPalsu {
         pub data: Mutex<HashMap<String, LanggananPlay>>,
         pub diakui: Mutex<Vec<String>>,
+        pub batal: Mutex<Vec<(String, i64)>>,
     }
 
     impl PemeriksaPlay for PlayPalsu {
@@ -1190,6 +1191,9 @@ mod play_palsu {
                 self.diakui.lock().unwrap().push(token.to_string());
                 Ok(())
             })
+        }
+        fn dibatalkan(&self) -> MasaDepan<'_, Vec<(String, i64)>> {
+            Box::pin(async move { Ok(self.batal.lock().unwrap().clone()) })
         }
     }
 }
@@ -1213,9 +1217,10 @@ async fn langganan_google_play(pool: MySqlPool) {
     let palsu = Arc::new(play_palsu::PlayPalsu::default());
     let mut state = StateApp::new(
         pool.clone(),
-        Konfigurasi { di_belakang_proxy: false, produk_pro: vec!["takar_pro".into()] },
+        Konfigurasi { produk_pro: vec!["takar_pro".into()], ..Default::default() },
     );
     state.play = Some(palsu.clone());
+    let state_uji = state.clone();
     let dasar = Uji { app: router(state), token: None };
     let ani = akun_baru(&dasar, "ani@takar.id").await;
     let budi = akun_baru(&dasar, "budi@takar.id").await;
@@ -1257,6 +1262,48 @@ async fn langganan_google_play(pool: MySqlPool) {
     assert_eq!(status, StatusCode::OK);
     let jumlah: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM langganan").fetch_one(&pool).await.unwrap();
     assert_eq!(jumlah, 1);
+
+    // Refund di Google Play: muncul di daftar pembatalan dan statusnya jadi EXPIRED.
+    // Pemantau pembatalan memeriksa ulang ke Google lalu mencabut Pro.
+    sqlx::query("UPDATE langganan SET diperbarui_pada = UTC_TIMESTAMP() - INTERVAL 1 HOUR")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let sekarang_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_millis() as i64;
+    palsu.data.lock().unwrap().insert(
+        "token-ani".into(),
+        langganan(&id_ani, "SUBSCRIPTION_STATE_EXPIRED", "2020-01-01T00:00:00Z"),
+    );
+    palsu.batal.lock().unwrap().push(("token-ani".into(), sekarang_ms - 60_000));
+    // Token yang tidak kita kenal diabaikan.
+    palsu.batal.lock().unwrap().push(("token-asing".into(), sekarang_ms));
+    let n = takar_server::api::langganan::proses_pembatalan(&state_uji).await.unwrap();
+    assert_eq!(n, 1);
+    let a = kirim(&ani, "GET", "/api/akun", None).await.1;
+    assert_eq!(a["pro"], false, "{a}");
+    assert_eq!(a["pro_sampai"], serde_json::Value::Null, "{a}");
+    let status: String = sqlx::query_scalar("SELECT status FROM langganan").fetch_one(&pool).await.unwrap();
+    assert_eq!(status, "SUBSCRIPTION_STATE_EXPIRED");
+    // Sudah diperiksa setelah waktu pembatalan → tidak diperiksa lagi.
+    assert_eq!(takar_server::api::langganan::proses_pembatalan(&state_uji).await.unwrap(), 0);
+
+    // Pro manual dari admin tidak ikut hilang karena langganan Play dicabut, dan sebaliknya
+    // mencabut Pro manual tidak menghapus langganan Play yang masih aktif.
+    takar_server::db::akun::beri_pro(&pool, "ani@takar.id", 30).await.unwrap();
+    assert_eq!(kirim(&ani, "GET", "/api/akun", None).await.1["pro"], true);
+    palsu.data.lock().unwrap().insert(
+        "token-ani".into(),
+        langganan(&id_ani, "SUBSCRIPTION_STATE_ACTIVE", "2099-01-01T00:00:00Z"),
+    );
+    let (status, a) = kirim(&ani, "POST", "/api/langganan/google", Some(beli("token-ani", "takar_pro"))).await;
+    assert_eq!(status, StatusCode::OK, "{a}");
+    assert_eq!(a["pro_sampai"], "2099-01-01T00:00:00Z");
+    takar_server::db::akun::beri_pro(&pool, "ani@takar.id", 0).await.unwrap();
+    let a = kirim(&ani, "GET", "/api/akun", None).await.1;
+    assert_eq!(a["pro_sampai"], "2099-01-01T00:00:00Z", "{a}");
 }
 
 #[sqlx::test]
@@ -1600,9 +1647,55 @@ async fn halaman_admin(pool: MySqlPool) {
     let (_, a) = kirim(&ani, "GET", "/api/akun", None).await;
     assert_eq!(a["admin"], false);
 
+    assert_eq!(kirim(&ani, "GET", "/api/admin/2fa", None).await.0, StatusCode::NOT_FOUND);
+
     takar_server::db::admin::atur_admin(&pool, "uji@takar.id", true).await.unwrap();
     let (_, a) = kirim(&ani, "GET", "/api/akun", None).await;
     assert_eq!(a["admin"], true);
+
+    // Admin tanpa 2FA: data admin terkunci (403) sampai 2FA diaktifkan lewat perintah server.
+    let (status, e) = kirim(&ani, "GET", "/api/admin/ringkasan", None).await;
+    assert_eq!(status, StatusCode::FORBIDDEN, "{e}");
+    assert_eq!(e["kode"], "PERLU_KODE_ADMIN");
+    let (_, st) = kirim(&ani, "GET", "/api/admin/2fa", None).await;
+    assert_eq!(st, json!({"aktif": false, "terverifikasi": false}));
+    let (status, _) = kirim(&ani, "POST", "/api/admin/2fa", Some(json!({"kode": "123456"}))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    let rahasia = [7u8; 20];
+    takar_server::db::admin::atur_totp(&pool, "uji@takar.id", Some(&rahasia)).await.unwrap();
+    let (status, e) = kirim(&ani, "GET", "/api/admin/ringkasan", None).await;
+    assert_eq!((status, e["kode"].clone()), (StatusCode::FORBIDDEN, json!("PERLU_KODE_ADMIN")));
+    let detik = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let kode = takar_server::keamanan::kode_totp(&rahasia, detik / 30);
+    let salah = if kode == "000000" { "111111" } else { "000000" };
+    let (status, _) = kirim(&ani, "POST", "/api/admin/2fa", Some(json!({"kode": salah}))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    // Pengguna biasa tidak bisa memakai endpoint 2FA
+    assert_eq!(
+        kirim(&budi, "POST", "/api/admin/2fa", Some(json!({"kode": kode}))).await.0,
+        StatusCode::NOT_FOUND
+    );
+    let (status, st) = kirim(&ani, "POST", "/api/admin/2fa", Some(json!({"kode": kode}))).await;
+    assert_eq!(status, StatusCode::OK, "{st}");
+    assert_eq!(st, json!({"aktif": true, "terverifikasi": true}));
+    // Kode yang sama tidak bisa dipakai ulang (mis. dari sesi lain yang menyadap)
+    let ani2 = {
+        let (_, m) = kirim(
+            &ani.tamu(),
+            "POST",
+            "/api/akun/masuk",
+            Some(json!({"email": "uji@takar.id", "sandi": "rahasia123"})),
+        )
+        .await;
+        ani.dengan_token(m["token"].as_str().unwrap())
+    };
+    let (status, _) = kirim(&ani2, "POST", "/api/admin/2fa", Some(json!({"kode": kode}))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(kirim(&ani2, "GET", "/api/admin/ringkasan", None).await.0, StatusCode::FORBIDDEN);
 
     let (status, r) = kirim(&ani, "GET", "/api/admin/ringkasan", None).await;
     assert_eq!(status, StatusCode::OK, "{r}");
@@ -1667,7 +1760,7 @@ async fn halaman_admin(pool: MySqlPool) {
     // Jejak admin: terbaru dulu
     let (_, log) = kirim(&ani, "GET", "/api/admin/log", None).await;
     let aksi: Vec<&str> = log.as_array().unwrap().iter().map(|l| l["aksi"].as_str().unwrap()).collect();
-    assert_eq!(aksi, ["HAPUS_GALAT", "KELUARKAN", "KIRIM_RESET", "CABUT_PRO", "CABUT_PRO", "BERI_PRO"]);
+    assert_eq!(aksi, ["HAPUS_GALAT", "KELUARKAN", "KIRIM_RESET", "CABUT_PRO", "CABUT_PRO", "BERI_PRO", "MASUK_2FA"]);
     assert_eq!(log[1]["target_email"], "budi@warung.id");
     assert_eq!(log[1]["admin"], "uji@takar.id");
 
@@ -1714,6 +1807,84 @@ async fn web_admin_disajikan_dengan_csp_ketat(pool: MySqlPool) {
 }
 
 #[sqlx::test]
+async fn halaman_publik_privasi_syarat_hapus_akun(pool: MySqlPool) {
+    let app = router_uji(pool);
+    for (uri, tipe, isi) in [
+        ("/privasi", "text/html", "Kebijakan Privasi"),
+        ("/syarat", "text/html", "Syarat Layanan"),
+        ("/hapus-akun", "text/html", "hapus-akun.js"),
+        ("/web/hapus-akun.js", "text/javascript", "/api/akun/hapus"),
+        ("/web/publik.css", "text/css", "--lime"),
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+        let h = resp.headers();
+        assert!(h["content-type"].to_str().unwrap().starts_with(tipe), "{uri}");
+        let csp = h["content-security-policy"].to_str().unwrap();
+        assert!(csp.contains("script-src 'self'") && !csp.contains("unsafe-inline"), "{uri}");
+        let body = resp.into_body().collect().await.unwrap().to_bytes();
+        let teks = String::from_utf8(body.to_vec()).unwrap();
+        assert!(teks.contains(isi), "{uri}");
+        assert!(!teks.contains("{{"), "isian kosong di {uri}");
+        assert!(!teks.contains("innerHTML"), "{uri}");
+    }
+}
+
+/// Alur yang dijalankan halaman /hapus-akun: masuk → hapus dengan sandi yang sama.
+#[sqlx::test]
+async fn hapus_akun_lewat_alur_web(pool: MySqlPool) {
+    let dasar = Uji { app: router_uji(pool.clone()), token: None };
+    let ani = akun_baru(&dasar, "hapus@takar.id").await;
+    drop(ani);
+    let (status, masuk) = kirim(
+        &dasar,
+        "POST",
+        "/api/akun/masuk",
+        Some(json!({ "email": "hapus@takar.id", "sandi": "rahasia123" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{masuk}");
+    let sesi = dasar.dengan_token(masuk["token"].as_str().unwrap());
+    let (status, _) = kirim(&sesi, "POST", "/api/akun/hapus", Some(json!({ "sandi": "rahasia123" }))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let sisa: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM pengguna").fetch_one(&pool).await.unwrap();
+    assert_eq!(sisa, 0);
+    let (status, _) = kirim(&sesi, "GET", "/api/akun", None).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+}
+
+#[sqlx::test]
+async fn kerja_berat_dibatasi_per_akun(pool: MySqlPool) {
+    let ani = siapkan(pool.clone()).await;
+    for _ in 0..30 {
+        assert_eq!(kirim(&ani, "GET", "/api/cadangan", None).await.0, StatusCode::OK);
+    }
+    let (status, e) = kirim(&ani, "GET", "/api/cadangan", None).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{e}");
+    // Akun lain tidak ikut terkena, dan permintaan biasa tetap jalan.
+    let budi = akun_baru(&ani, "budi@takar.id").await;
+    assert_eq!(kirim(&budi, "GET", "/api/cadangan", None).await.0, StatusCode::OK);
+    assert_eq!(kirim(&ani, "GET", "/api/bahan", None).await.0, StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn cadangan_raksasa_ditolak(pool: MySqlPool) {
+    let ani = siapkan(pool.clone()).await;
+    let (_, mut c) = kirim(&ani, "GET", "/api/cadangan", None).await;
+    let channel: Vec<_> = (0..51)
+        .map(|i| json!({ "nama": format!("Channel {i}"), "komisi_persen": "0", "bawaan": false }))
+        .collect();
+    c["channel"] = json!(channel);
+    let (status, e) = kirim(&ani, "POST", "/api/cadangan", Some(c)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+    assert!(e["pesan"].as_str().unwrap().contains("terlalu besar"), "{e}");
+}
+
+#[sqlx::test]
 async fn biaya_bahan_per_satuan_untuk_form(pool: MySqlPool) {
     let app = siapkan(pool).await;
     let bahan = |harga: i64, jumlah: f64, satuan: &str, susut: f64| {
@@ -1741,4 +1912,104 @@ async fn biaya_bahan_per_satuan_untuk_form(pool: MySqlPool) {
     let (status, _) =
         kirim(&app, "POST", "/api/hitung/biaya-bahan", Some(bahan(10_000, 1.0, "kg", 95.0))).await;
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+/// Pesan Pub/Sub berisi notifikasi Google Play (RTDN) untuk satu token.
+fn pesan_rtdn(paket: &str, token: &str) -> Value {
+    use base64::Engine;
+    let isi = json!({
+        "version": "1.0",
+        "packageName": paket,
+        "eventTimeMillis": "1765400000000",
+        "subscriptionNotification": {
+            "version": "1.0",
+            "notificationType": 4,
+            "purchaseToken": token,
+            "subscriptionId": "takar_pro"
+        }
+    });
+    json!({
+        "message": {
+            "data": base64::engine::general_purpose::STANDARD.encode(isi.to_string()),
+            "messageId": "1"
+        },
+        "subscription": "projects/x/subscriptions/takar-rtdn"
+    })
+}
+
+#[sqlx::test]
+async fn rtdn_google_play_mengaktifkan_pro_tanpa_aplikasi(pool: MySqlPool) {
+    use std::sync::Arc;
+    use takar_server::domain::langganan::LanggananPlay;
+
+    const KUNCI: &str = "kunci-rtdn-uji-yang-cukup-panjang";
+    const PAKET: &str = "id.takar.takar";
+    let palsu = Arc::new(play_palsu::PlayPalsu::default());
+    let mut state = StateApp::new(
+        pool.clone(),
+        Konfigurasi {
+            produk_pro: vec!["takar_pro".into()],
+            play_paket: PAKET.into(),
+            rtdn_kunci: Some(KUNCI.into()),
+            ..Default::default()
+        },
+    );
+    state.play = Some(palsu.clone());
+    let dasar = Uji { app: router(state), token: None };
+    let ani = akun_baru(&dasar, "ani@takar.id").await;
+    let id_ani = kirim(&ani, "GET", "/api/akun", None).await.1["id_tagihan"].as_str().unwrap().to_string();
+
+    let langganan = |status: &str, sampai: &str| LanggananPlay {
+        status: status.into(),
+        perlu_diakui: true,
+        id_akun: Some(id_ani.clone()),
+        item: vec![("takar_pro".into(), Some(sampai.into()))],
+    };
+    // Pembayaran tertunda (mis. di minimarket) selesai saat aplikasi tertutup.
+    palsu.data.lock().unwrap().insert(
+        "token-tertunda".into(),
+        langganan("SUBSCRIPTION_STATE_ACTIVE", "2099-01-01T00:00:00Z"),
+    );
+    let url = format!("/api/langganan/rtdn?kunci={KUNCI}");
+    let tamu = dasar.tamu();
+
+    // Kunci salah / tanpa kunci → 404, tidak ada yang berubah.
+    for u in ["/api/langganan/rtdn?kunci=salah", "/api/langganan/rtdn"] {
+        let (status, _) = kirim(&tamu, "POST", u, Some(pesan_rtdn(PAKET, "token-tertunda"))).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+    }
+    // Paket lain / token tidak dikenal / isi rusak → diterima (204) tapi diabaikan.
+    for body in [
+        pesan_rtdn("com.lain", "token-tertunda"),
+        pesan_rtdn(PAKET, "token-asing"),
+        pesan_rtdn(PAKET, "../x"),
+        json!({ "message": { "data": "bukan base64!!" } }),
+    ] {
+        let (status, _) = kirim(&tamu, "POST", &url, Some(body)).await;
+        assert_eq!(status, StatusCode::NO_CONTENT);
+    }
+    assert_eq!(kirim(&ani, "GET", "/api/akun", None).await.1["pro"], false);
+    assert!(palsu.diakui.lock().unwrap().is_empty());
+
+    // Notifikasi sah: pemilik dicari dari id tagihan di Google, Pro aktif & di-acknowledge.
+    let (status, _) = kirim(&tamu, "POST", &url, Some(pesan_rtdn(PAKET, "token-tertunda"))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let a = kirim(&ani, "GET", "/api/akun", None).await.1;
+    assert_eq!(a["pro"], true, "{a}");
+    assert_eq!(a["pro_sampai"], "2099-01-01T00:00:00Z");
+    assert_eq!(palsu.diakui.lock().unwrap().as_slice(), ["token-tertunda"]);
+
+    // Langganan berakhir (EXPIRED) → notifikasi berikutnya mencabut Pro.
+    palsu.data.lock().unwrap().insert(
+        "token-tertunda".into(),
+        langganan("SUBSCRIPTION_STATE_EXPIRED", "2020-01-01T00:00:00Z"),
+    );
+    let (status, _) = kirim(&tamu, "POST", &url, Some(pesan_rtdn(PAKET, "token-tertunda"))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(kirim(&ani, "GET", "/api/akun", None).await.1["pro"], false);
+
+    // Server tanpa TAKAR_PLAY_RTDN_KUNCI: alamatnya tidak ada.
+    let tanpa = siapkan(pool.clone()).await;
+    let (status, _) = kirim(&tanpa.tamu(), "POST", &url, Some(pesan_rtdn(PAKET, "token-tertunda"))).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
 }

@@ -39,6 +39,29 @@ pub async fn buat_di(conn: &mut MySqlConnection, nama_usaha: &str) -> Hasil<i64>
     Ok(usaha_id)
 }
 
+/// Hitung ulang `pro_sampai` dari dua sumber: Pro manual (admin) dan langganan Google Play
+/// yang statusnya masih memberi akses. Dipanggil setiap kali salah satunya berubah, jadi
+/// refund/pembatalan di Google Play benar-benar memendekkan (atau mencabut) Pro.
+pub async fn hitung_ulang_pro(conn: &mut MySqlConnection, usaha_id: i64) -> Hasil<()> {
+    let [a, b, c] = crate::domain::langganan::STATUS_AKTIF;
+    sqlx::query(
+        "UPDATE usaha u SET u.pro_sampai = NULLIF(GREATEST( \
+           COALESCE(u.pro_manual_sampai, CAST('1000-01-01 00:00:00' AS DATETIME)), \
+           COALESCE((SELECT MAX(l.berlaku_sampai) FROM langganan l \
+                     WHERE l.usaha_id = u.id AND l.status IN (?, ?, ?)), \
+                    CAST('1000-01-01 00:00:00' AS DATETIME))), \
+         CAST('1000-01-01 00:00:00' AS DATETIME)) \
+         WHERE u.id = ?",
+    )
+    .bind(a)
+    .bind(b)
+    .bind(c)
+    .bind(usaha_id)
+    .execute(&mut *conn)
+    .await?;
+    Ok(())
+}
+
 /// Apakah usaha ini sedang Pro. `kunci` = kunci baris usaha sampai transaksi selesai
 /// (dipakai saat menambah resep, supaya dua permintaan bersamaan tidak lolos batas).
 pub async fn pro_aktif(conn: &mut MySqlConnection, usaha_id: i64, kunci: bool) -> Hasil<bool> {

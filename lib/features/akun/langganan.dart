@@ -119,7 +119,9 @@ class TokoGooglePlay implements TokoLangganan {
   }
 }
 
-final tokoLanggananProvider = Provider<TokoLangganan>((ref) => TokoGooglePlay());
+final tokoLanggananProvider = Provider<TokoLangganan>(
+  (ref) => TokoGooglePlay(),
+);
 
 /// Harga langganan Pro dari Google Play (`null` = belum tersedia di HP ini).
 final produkProProvider = FutureProvider.autoDispose<ProdukPro?>((ref) async {
@@ -131,7 +133,11 @@ final produkProProvider = FutureProvider.autoDispose<ProdukPro?>((ref) async {
 });
 
 class KeadaanLangganan {
-  const KeadaanLangganan({this.memproses = false, this.pesan, this.galat = false});
+  const KeadaanLangganan({
+    this.memproses = false,
+    this.pesan,
+    this.galat = false,
+  });
 
   final bool memproses;
   final String? pesan;
@@ -141,9 +147,18 @@ class KeadaanLangganan {
 /// Mendengarkan pembelian dari Google Play sepanjang aplikasi hidup, lalu
 /// memverifikasinya ke server. Pro hanya aktif setelah SERVER memastikannya ke Google.
 final pengelolaLanggananProvider =
-    NotifierProvider<PengelolaLangganan, KeadaanLangganan>(PengelolaLangganan.new);
+    NotifierProvider<PengelolaLangganan, KeadaanLangganan>(
+      PengelolaLangganan.new,
+    );
 
 class PengelolaLangganan extends Notifier<KeadaanLangganan> {
+  /// Id tagihan yang sudah dicari pembelian lamanya diam-diam (sekali per aplikasi dibuka).
+  String? _dipulihkanUntuk;
+
+  /// Sedang memulihkan diam-diam: penolakan server tidak ditampilkan sebagai galat
+  /// (mis. langganan milik akun Takar lain di akun Google yang sama).
+  bool _diam = false;
+
   @override
   KeadaanLangganan build() {
     final langganan = ref
@@ -189,16 +204,35 @@ class PengelolaLangganan extends Notifier<KeadaanLangganan> {
           await ref.read(repoProvider).verifikasiLangganan(p.produkId, p.token);
           ref.invalidate(akunProvider);
           if (p.perluDiselesaikan) await toko.selesaikan(p);
-          state = const KeadaanLangganan(pesan: 'Takar Pro aktif. Terima kasih!');
+          state = const KeadaanLangganan(
+            pesan: 'Takar Pro aktif. Terima kasih!',
+          );
         } on ApiException catch (e) {
           // Tidak diselesaikan: pembelian yang tidak sah tidak di-acknowledge
           // (Google mengembalikan dananya), gangguan jaringan dicoba lagi nanti.
-          state = KeadaanLangganan(pesan: e.pesan, galat: true);
+          state = _diam
+              ? const KeadaanLangganan()
+              : KeadaanLangganan(pesan: e.pesan, galat: true);
         }
     }
   }
 
+  /// Ambil pembelian yang selesai saat aplikasi tertutup (mis. bayar tertunda di
+  /// minimarket) lalu verifikasi ke server. Dipanggil sekali saat akun gratis termuat.
+  /// Cadangan untuk notifikasi Google Play di server (RTDN).
+  Future<void> pulihkanDiam(String idTagihan) async {
+    if (_dipulihkanUntuk == idTagihan) return;
+    _dipulihkanUntuk = idTagihan;
+    _diam = true;
+    try {
+      await ref.read(tokoLanggananProvider).pulihkan(idTagihan);
+    } on Exception {
+      // Google Play tidak tersedia (mis. APK di luar Play Store): abaikan.
+    }
+  }
+
   Future<void> beli(ProdukPro produk) async {
+    _diam = false;
     final akun = await ref.read(akunProvider.future);
     state = const KeadaanLangganan(memproses: true);
     try {
@@ -212,6 +246,7 @@ class PengelolaLangganan extends Notifier<KeadaanLangganan> {
   }
 
   Future<void> pulihkan() async {
+    _diam = false;
     final akun = await ref.read(akunProvider.future);
     state = const KeadaanLangganan(
       memproses: true,
@@ -221,7 +256,8 @@ class PengelolaLangganan extends Notifier<KeadaanLangganan> {
       await ref.read(tokoLanggananProvider).pulihkan(akun.idTagihan);
       // Jika ada, hasilnya datang lewat aliran pembelian.
       state = const KeadaanLangganan(
-        pesan: 'Selesai. Jika ada langganan aktif, Pro akan aktif sebentar lagi.',
+        pesan:
+            'Selesai. Jika ada langganan aktif, Pro akan aktif sebentar lagi.',
       );
     } on Exception {
       state = const KeadaanLangganan(

@@ -16,7 +16,11 @@ use crate::db::galat::{self, BarisGalat};
 use crate::db::{akun, kode_email};
 use crate::error::{Hasil, KodeError, TakarError};
 
-/// Pengguna yang sedang masuk DAN admin.
+fn bukan_admin() -> TakarError {
+    TakarError::tidak_ditemukan("Alamat API tidak dikenal")
+}
+
+/// Pengguna yang sedang masuk, admin, DAN sesi ini sudah lolos 2FA (kode authenticator).
 #[derive(Debug, Clone, Copy)]
 pub struct Admin(pub Sesi);
 
@@ -25,11 +29,85 @@ impl FromRequestParts<StateApp> for Admin {
 
     async fn from_request_parts(parts: &mut Parts, app: &StateApp) -> Hasil<Self> {
         let sesi = Sesi::from_request_parts(parts, app).await?;
-        if !admin::adalah_admin(&app.pool, sesi.pengguna_id).await? {
-            return Err(TakarError::tidak_ditemukan("Alamat API tidak dikenal"));
+        let s = admin::status_admin(&app.pool, sesi.pengguna_id, &sesi.hash_token).await?;
+        if !s.admin {
+            return Err(bukan_admin());
+        }
+        if !s.dua_faktor_aktif {
+            return Err(TakarError::new(
+                KodeError::PerluKodeAdmin,
+                "2FA admin belum aktif. Jalankan di server: takar_server admin-2fa <email>",
+            ));
+        }
+        if !s.terverifikasi {
+            return Err(TakarError::new(
+                KodeError::PerluKodeAdmin,
+                "Masukkan kode 6 angka dari aplikasi authenticator.",
+            ));
         }
         Ok(Admin(sesi))
     }
+}
+
+/// Status 2FA admin untuk sesi ini.
+#[derive(Debug, Serialize)]
+pub struct Status2faDto {
+    /// 2FA sudah diaktifkan lewat perintah server.
+    pub aktif: bool,
+    /// Sesi ini sudah memasukkan kode yang benar (berlaku beberapa jam).
+    pub terverifikasi: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct Kode2faDto {
+    pub kode: String,
+}
+
+/// GET /api/admin/2fa: status 2FA sesi ini (bukan admin → 404).
+pub async fn status_2fa(State(app): State<StateApp>, sesi: Sesi) -> HasilApi<Status2faDto> {
+    let s = admin::status_admin(&app.pool, sesi.pengguna_id, &sesi.hash_token).await?;
+    if !s.admin {
+        return Err(bukan_admin());
+    }
+    Ok(Json(Status2faDto {
+        aktif: s.dua_faktor_aktif,
+        terverifikasi: s.terverifikasi,
+    }))
+}
+
+/// POST /api/admin/2fa `{"kode": "123456"}`: buka akses admin untuk sesi ini.
+pub async fn verifikasi_2fa(
+    State(app): State<StateApp>,
+    sesi: Sesi,
+    JsonMasuk(dto): JsonMasuk<Kode2faDto>,
+) -> HasilApi<Status2faDto> {
+    let s = admin::status_admin(&app.pool, sesi.pengguna_id, &sesi.hash_token).await?;
+    if !s.admin {
+        return Err(bukan_admin());
+    }
+    let kunci = format!("2fa:{}", sesi.pengguna_id);
+    app.pembatas.cek(&kunci)?;
+    let detik = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    if !admin::verifikasi_2fa(&app.pool, sesi.pengguna_id, &sesi.hash_token, &dto.kode, detik).await? {
+        app.pembatas.catat_gagal(&kunci);
+        return Err(TakarError::new(
+            KodeError::KodeTidakSah,
+            if s.dua_faktor_aktif {
+                "Kode salah atau sudah dipakai. Tunggu kode berikutnya."
+            } else {
+                "2FA admin belum aktif. Jalankan di server: takar_server admin-2fa <email>"
+            },
+        ));
+    }
+    app.pembatas.hapus(&kunci);
+    admin::catat(&app.pool, sesi.pengguna_id, "MASUK_2FA", "-", "").await?;
+    Ok(Json(Status2faDto {
+        aktif: true,
+        terverifikasi: true,
+    }))
 }
 
 #[derive(Debug, Clone, Serialize)]

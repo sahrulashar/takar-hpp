@@ -56,6 +56,29 @@ android {
     }
 }
 
+// Build rilis tanpa kunci rilis DITOLAK, supaya APK/AAB berkunci debug tidak sampai
+// tersebar (APK berkunci debug tidak bisa diperbarui oleh versi Play Store, dan AAB-nya
+// ditolak Play Console). Untuk APK uji pribadi, izinkan kunci debug secara sadar:
+//   $env:TAKAR_KUNCI_DEBUG="1"; flutter build apk --release --split-per-abi
+// AAB (bundleRelease) selalu wajib kunci rilis.
+gradle.taskGraph.whenReady {
+    if (kunciRilis.containsKey("storeFile")) return@whenReady
+    val rilis = allTasks.filter {
+        it.project == project &&
+            (it.name.startsWith("assemble") || it.name.startsWith("bundle")) &&
+            it.name.endsWith("Release")
+    }
+    if (rilis.isEmpty()) return@whenReady
+    val izinDebug = System.getenv("TAKAR_KUNCI_DEBUG") == "1"
+    if (rilis.any { it.name.startsWith("bundle") } || !izinDebug) {
+        throw GradleException(
+            "Kunci rilis belum diatur: android/key.properties tidak ada (lihat PANDUAN-INSTAL.md " +
+                "bagian 6). Untuk APK uji pribadi berkunci debug, set TAKAR_KUNCI_DEBUG=1 dulu."
+        )
+    }
+    logger.warn("PERINGATAN: APK rilis ditandatangani kunci DEBUG (TAKAR_KUNCI_DEBUG=1). Jangan dibagikan.")
+}
+
 kotlin {
     compilerOptions {
         jvmTarget = org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17

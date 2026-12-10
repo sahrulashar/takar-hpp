@@ -16,6 +16,100 @@ pub async fn adalah_admin(pool: &MySqlPool, pengguna_id: i64) -> Hasil<bool> {
     Ok(admin == Some(1))
 }
 
+/// Lama sesi admin berlaku setelah lolos 2FA.
+pub const JAM_SESI_ADMIN: i64 = 12;
+
+/// Status admin untuk satu sesi login.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StatusAdmin {
+    pub admin: bool,
+    /// 2FA sudah diaktifkan (rahasia TOTP sudah dibuat lewat perintah server).
+    pub dua_faktor_aktif: bool,
+    /// Sesi ini sudah memasukkan kode 2FA yang benar dan belum kedaluwarsa.
+    pub terverifikasi: bool,
+}
+
+pub async fn status_admin(pool: &MySqlPool, pengguna_id: i64, hash_token: &[u8; 32]) -> Hasil<StatusAdmin> {
+    let baris: Option<(i64, i64, i64)> = sqlx::query_as(
+        "SELECT CAST(p.admin AS SIGNED), CAST(p.totp_rahasia IS NOT NULL AS SIGNED), \
+         CAST(COALESCE(s.admin_sampai > UTC_TIMESTAMP(), 0) AS SIGNED) \
+         FROM pengguna p JOIN sesi s ON s.pengguna_id = p.id \
+         WHERE p.id = ? AND s.hash_token = ?",
+    )
+    .bind(pengguna_id)
+    .bind(&hash_token[..])
+    .fetch_optional(pool)
+    .await?;
+    let (admin, aktif, ok) = baris.unwrap_or((0, 0, 0));
+    Ok(StatusAdmin {
+        admin: admin != 0,
+        dua_faktor_aktif: aktif != 0,
+        terverifikasi: admin != 0 && aktif != 0 && ok != 0,
+    })
+}
+
+/// Cocokkan kode 2FA admin; jika benar, sesi ini boleh membuka data admin selama
+/// [`JAM_SESI_ADMIN`] jam. `false` jika kode salah, sudah dipakai, atau 2FA belum aktif.
+pub async fn verifikasi_2fa(
+    pool: &MySqlPool,
+    pengguna_id: i64,
+    hash_token: &[u8; 32],
+    kode: &str,
+    detik_unix: u64,
+) -> Hasil<bool> {
+    let mut tx = pool.begin().await?;
+    let baris: Option<(Option<Vec<u8>>, Option<i64>)> = sqlx::query_as(
+        "SELECT totp_rahasia, totp_langkah_terakhir FROM pengguna WHERE id = ? AND admin = 1 FOR UPDATE",
+    )
+    .bind(pengguna_id)
+    .fetch_optional(&mut *tx)
+    .await?;
+    let Some((Some(rahasia), terakhir)) = baris else {
+        return Ok(false);
+    };
+    let Some(langkah) = crate::keamanan::cocokkan_totp(&rahasia, kode, detik_unix, terakhir) else {
+        return Ok(false);
+    };
+    sqlx::query("UPDATE pengguna SET totp_langkah_terakhir = ? WHERE id = ?")
+        .bind(langkah as i64)
+        .bind(pengguna_id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query(
+        "UPDATE sesi SET admin_sampai = UTC_TIMESTAMP() + INTERVAL ? HOUR \
+         WHERE hash_token = ? AND pengguna_id = ?",
+    )
+    .bind(JAM_SESI_ADMIN)
+    .bind(&hash_token[..])
+    .bind(pengguna_id)
+    .execute(&mut *tx)
+    .await?;
+    tx.commit().await?;
+    Ok(true)
+}
+
+/// Pasang (atau hapus, `None`) rahasia TOTP admin. Hanya lewat perintah server.
+/// Semua sesi admin yang sudah lolos 2FA harus memasukkan kode baru.
+pub async fn atur_totp(pool: &MySqlPool, email: &str, rahasia: Option<&[u8]>) -> Hasil<()> {
+    let mut tx = pool.begin().await?;
+    let id: Option<i64> = sqlx::query_scalar("SELECT id FROM pengguna WHERE email = ? FOR UPDATE")
+        .bind(email)
+        .fetch_optional(&mut *tx)
+        .await?;
+    let id = id.ok_or_else(|| TakarError::tidak_ditemukan("Email belum terdaftar"))?;
+    sqlx::query("UPDATE pengguna SET totp_rahasia = ?, totp_langkah_terakhir = NULL WHERE id = ?")
+        .bind(rahasia)
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    sqlx::query("UPDATE sesi SET admin_sampai = NULL WHERE pengguna_id = ?")
+        .bind(id)
+        .execute(&mut *tx)
+        .await?;
+    tx.commit().await?;
+    Ok(())
+}
+
 /// Jadikan / cabut admin (hanya lewat perintah server).
 pub async fn atur_admin(pool: &MySqlPool, email: &str, admin: bool) -> Hasil<()> {
     let hasil = sqlx::query("UPDATE pengguna SET admin = ? WHERE email = ?")

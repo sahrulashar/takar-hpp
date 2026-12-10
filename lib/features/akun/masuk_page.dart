@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../app/theme.dart';
 import '../../core/alamat_server.dart';
 import '../../core/desain.dart';
+import '../../core/halaman_web.dart';
 import '../../core/input_angka.dart';
 import '../../core/sesi.dart';
 import '../../core/takar_repo.dart';
@@ -276,6 +277,25 @@ class _MasukPageState extends ConsumerState<MasukPage> {
             ikon: _daftar ? LucideIcons.userPlus : LucideIcons.logIn,
             proses: _proses,
             onTap: _kirim,
+          ),
+          if (_daftar) ...[
+            const SizedBox(height: 10),
+            Text(
+              'Dengan membuat akun, kamu menyetujui Syarat Layanan dan '
+              'Kebijakan Privasi Takar.',
+              style: keterangan.copyWith(fontSize: 12.5),
+            ),
+          ],
+          Wrap(
+            spacing: 14,
+            children: [
+              for (final h in [HalamanWeb.syarat, HalamanWeb.privasi])
+                _tautan(
+                  h.judul,
+                  () => bukaHalamanWeb(context, ref, h),
+                  arah: Alignment.centerLeft,
+                ),
+            ],
           ),
           const SizedBox(height: 18),
           const _Pemisah(),

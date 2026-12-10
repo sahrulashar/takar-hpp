@@ -49,6 +49,8 @@ pub enum KodeError {
     KodeTidakSah,
     /// Email tidak bisa dikirim (layanan email bermasalah).
     EmailGagal,
+    /// Admin harus memasukkan kode 2FA (atau mengaktifkan 2FA dulu) sebelum membuka data admin.
+    PerluKodeAdmin,
     /// Kesalahan tak terduga di server (mis. panic). Detailnya hanya di laporan galat.
     Internal,
 }
