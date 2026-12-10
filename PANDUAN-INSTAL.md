@@ -149,6 +149,15 @@ Sejak Fase 7 semua data butuh login. Buka aplikasi → **Belum punya akun? Dafta
 - Aplikasi hanya mau memakai `http://` ke alamat jaringan sendiri (127.0.0.1, 192.168.x,
   10.x, nama `.lan`/`.local`). Server di internet wajib `https://`.
 
+### Membuat akun dari PC (tanpa aplikasi)
+
+```powershell
+cargo run -- akun-baru emailmu@contoh.com 1
+```
+
+Kata sandi ditanya di terminal (tidak tampil saat diketik). Angka `1` opsional:
+langsung memindahkan data usaha #1 ke akun baru itu.
+
 ### Memindahkan data lama ke akunmu
 
 Data sebelum Fase 7 ada di usaha #1. Setelah daftar di HP, jalankan di folder `server`:

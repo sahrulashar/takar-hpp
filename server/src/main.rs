@@ -9,6 +9,7 @@
 //! - `TAKAR_PRODUK_PRO`   id produk langganan Pro, dipisah koma, mis. `takar_pro`
 //!
 //! Perintah admin (dijalankan di server, tidak ada lewat API):
+//! - `takar_server akun-baru <email> [usaha_id]` buat akun (sandi ditanya di terminal)
 //! - `takar_server pro <email> <hari>`         beri Pro manual (0 = cabut)
 //! - `takar_server tautkan <email> <usaha_id>` pindahkan data usaha lama ke akun
 
@@ -16,7 +17,7 @@ use std::net::SocketAddr;
 use std::sync::Arc;
 
 use takar_server::api::{router, Konfigurasi, StateApp};
-use takar_server::db;
+use takar_server::{db, keamanan};
 use takar_server::play::GooglePlay;
 use tracing_subscriber::EnvFilter;
 
@@ -85,8 +86,33 @@ async fn main() -> Result<(), Galat> {
 }
 
 async fn perintah(pool: &sqlx::MySqlPool, argumen: &[String]) -> Result<(), Galat> {
-    let pakai = "Perintah: `pro <email> <hari>` atau `tautkan <email> <usaha_id>`";
+    let pakai = "Perintah: `akun-baru <email> [usaha_id]`, `pro <email> <hari>`, \
+                 atau `tautkan <email> <usaha_id>`";
     match argumen {
+        [p, email, sisa @ ..] if p == "akun-baru" && sisa.len() <= 1 => {
+            let email = keamanan::rapikan_email(email).map_err(|e| e.pesan)?;
+            let usaha: Option<i64> = sisa
+                .first()
+                .map(|u| u.parse().map_err(|_| "usaha_id harus angka"))
+                .transpose()?;
+            // Sandi diketik di terminal tanpa ditampilkan, tidak lewat argumen/riwayat shell.
+            let sandi = rpassword::prompt_password("Kata sandi baru (min. 8 karakter): ")?;
+            keamanan::cek_sandi_baru(&sandi).map_err(|e| e.pesan)?;
+            if rpassword::prompt_password("Ulangi kata sandi: ")? != sandi {
+                return Err("Kata sandi tidak sama. Akun tidak dibuat.".into());
+            }
+            let hash = keamanan::hash_sandi(&sandi).map_err(|e| e.pesan)?;
+            db::akun::daftar(pool, &email, &hash, &keamanan::buat_id_tagihan(), "")
+                .await
+                .map_err(|e| e.pesan)?;
+            println!("Akun {email} dibuat.");
+            if let Some(u) = usaha {
+                db::akun::tautkan_usaha(pool, &email, u)
+                    .await
+                    .map_err(|e| format!("akun dibuat, tapi gagal menautkan usaha #{u}: {}", e.pesan))?;
+                println!("Data usaha #{u} sekarang milik {email}.");
+            }
+        }
         [p, email, hari] if p == "pro" => {
             let hari: i64 = hari.parse().map_err(|_| "jumlah hari harus angka")?;
             db::akun::beri_pro(pool, &email.trim().to_lowercase(), hari)
