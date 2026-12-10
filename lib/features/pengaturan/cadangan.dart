@@ -152,7 +152,7 @@ class TombolCadangan extends ConsumerWidget {
         Expanded(
           child: _Tombol(
             ikon: LucideIcons.upload,
-            warna: TileWarna.oranye,
+            warna: TileWarna.ungu,
             label: 'Pulihkan',
             onTap: () => pulihkanCadangan(context, ref),
           ),

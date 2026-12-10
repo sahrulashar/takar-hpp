@@ -90,6 +90,43 @@ void main() {
     expect(rapikanAlamat('pc:8080/api'), isNull);
   });
 
+  testWidgets('lainnya: profil, hitungan, channel; ubah target', (
+    tester,
+  ) async {
+    final server = ServerTiruan({
+      'GET /pengaturan': pengaturan(),
+      'PUT /pengaturan': {...pengaturan(), 'target_margin_persen': 45.0},
+      'GET /channel': [
+        {'id': 1, 'nama': 'Langsung', 'komisi_persen': 0.0, 'bawaan': true},
+        {'id': 2, 'nama': 'GoFood', 'komisi_persen': 20.0, 'bawaan': false},
+      ],
+    });
+    await tester.pumpWidget(halaman(server));
+    await tester.pumpAndSettle();
+
+    expect(find.text('Lainnya'), findsOneWidget);
+    expect(find.text('Kue Bu Ani'), findsOneWidget);
+    expect(find.text('KB'), findsOneWidget);
+    expect(find.text('40%'), findsOneWidget);
+    expect(find.text('Rp500'), findsOneWidget);
+    expect(find.text('Rp1,5 jt'), findsOneWidget);
+    expect(find.text('GoFood'), findsOneWidget);
+    expect(find.text('20%'), findsOneWidget);
+
+    await tester.tap(find.text('Target untung'));
+    await tester.pumpAndSettle();
+    await tester.drag(find.byType(Slider), const Offset(40, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('Simpan'));
+    await tester.pumpAndSettle();
+
+    final put = server.masuk.singleWhere((r) => r.method == 'PUT');
+    final isi = jsonDecode(put.body) as Map<String, dynamic>;
+    expect(isi['nama_usaha'], 'Kue Bu Ani');
+    expect(num.parse('${isi['target_margin_persen']}'), greaterThan(40));
+    expect(find.text('Pengaturan disimpan'), findsOneWidget);
+  });
+
   testWidgets('backup data: berkas JSON dibagikan', (tester) async {
     final server = serverPengaturan();
     final dibagikan = <(Uint8List, String)>[];
