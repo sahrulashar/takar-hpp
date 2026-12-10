@@ -204,6 +204,39 @@ class StatusChip extends StatelessWidget {
   }
 }
 
+/// Label status ringkas tanpa ikon untuk baris daftar (design/layar/03),
+/// mis. "Tipis 36%" atau "Belum" bila harga jual belum diisi.
+class LabelStatus extends StatelessWidget {
+  const LabelStatus(this.status, {super.key, this.margin});
+
+  final StatusMargin status;
+  final double? margin;
+
+  @override
+  Widget build(BuildContext context) {
+    final (latar, teks, _) = StatusChip.gaya(status);
+    final label = status == StatusMargin.belumAdaHarga
+        ? 'Belum'
+        : margin == null
+        ? status.label
+        : '${status.label} ${persenBulat(margin!)}';
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 5),
+      decoration: BoxDecoration(
+        color: latar,
+        borderRadius: BorderRadius.circular(9),
+      ),
+      child: Text(
+        label,
+        semanticsLabel: status == StatusMargin.belumAdaHarga
+            ? 'Belum ada harga jual'
+            : null,
+        style: gayaTeks(size: 12, weight: FontWeight.w700, color: teks),
+      ),
+    );
+  }
+}
+
 /// 36.23 → "36%", -4.2 → "−4%" (tanda minus tipografis). Hanya untuk tampilan.
 String persenBulat(double nilai) {
   final bulat = nilai.round();

@@ -158,6 +158,9 @@ async fn nastar_lewat_api(pool: MySqlPool) {
     .await;
     assert_eq!(status, StatusCode::OK, "{draf}");
     assert_eq!(draf["hpp_per_porsi"], 19_200);
+    // Harga jual 30.500: margin (30.500 - 19.200) / 30.500 = 37,05% < target 40% -> tipis
+    assert_eq!(draf["margin_aktual_persen"], 37.05);
+    assert_eq!(draf["status"], "TIPIS");
     let (_, hpp) = kirim(&app, "GET", &format!("/api/resep/{resep_id}/hpp"), None).await;
     assert_eq!(hpp["hpp_per_porsi"], 18_200);
 

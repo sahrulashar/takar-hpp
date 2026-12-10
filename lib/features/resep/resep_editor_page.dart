@@ -1,10 +1,16 @@
 import '../akun/pro_page.dart';
+
 import 'dart:async';
+
+import 'package:flutter/semantics.dart';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/theme.dart';
+import '../../core/desain.dart';
 import '../../core/format_angka.dart';
 import '../../core/input_angka.dart';
 import '../../core/model.dart';
@@ -425,7 +431,6 @@ class _EditorState extends ConsumerState<_Editor> {
 
   @override
   Widget build(BuildContext context) {
-    final tema = Theme.of(context);
     final satuanHasil = _hasilSatuan.text.trim().isEmpty
         ? 'porsi'
         : _hasilSatuan.text.trim();
@@ -435,123 +440,298 @@ class _EditorState extends ConsumerState<_Editor> {
         if (!sudahKeluar) _tanyaKeluar();
       },
       child: Scaffold(
-        appBar: AppBar(title: Text(_baru ? 'Resep baru' : 'Ubah resep')),
-        body: Column(
-          children: [
-            Expanded(child: _form(context, tema, satuanHasil)),
-            // Di dalam body (bukan bottomNavigationBar) supaya HPP tetap
-            // terlihat di atas keyboard saat mengetik.
-            _PanelHpp(
-              hpp: _hpp,
-              galat: _galatHpp,
-              menghitung: _menghitung,
-              satuanHasil: satuanHasil,
-              menyimpan: _menyimpan,
-              tampilkanSimpan: MediaQuery.viewInsetsOf(context).bottom == 0,
-              onSimpan: _simpan,
+        backgroundColor: AppColors.page,
+        body: PatternBackground(
+          lingkaranAtas: TileWarna.lime.latar,
+          lingkaranBawah: TileWarna.oranye.latar,
+          ikon: const [LucideIcons.chefHat],
+          child: SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+                  child: _KepalaEditor(
+                    judul: _baru ? 'Resep baru' : 'Edit resep',
+                    menyimpan: _menyimpan,
+                    onSimpan: _simpan,
+                  ),
+                ),
+                Expanded(child: _form(context, satuanHasil)),
+                // Di dalam body (bukan bottomNavigationBar) supaya HPP tetap
+                // terlihat di atas keyboard saat mengetik.
+                _PanelHpp(
+                  hpp: _hpp,
+                  galat: _galatHpp,
+                  menghitung: _menghitung,
+                  satuanHasil: satuanHasil,
+                ),
+              ],
             ),
-          ],
+          ),
         ),
       ),
     );
   }
 
-  Widget _form(BuildContext context, ThemeData tema, String satuanHasil) {
+  Future<void> _pilihKategori() async {
+    FocusScope.of(context).unfocus();
+    final pilih = await showModalBottomSheet<String>(
+      context: context,
+      showDragHandle: true,
+      isScrollControlled: true,
+      backgroundColor: AppColors.card,
+      builder: (context) => SafeArea(
+        child: ListView(
+          shrinkWrap: true,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 8),
+              child: Text('Kategori resep', style: gayaJudul(size: 19)),
+            ),
+            for (final k in widget.referensi.kategoriResep)
+              ListTile(
+                leading: Icon(
+                  ikonKategori(k).$1,
+                  color: ikonKategori(k).$2.ikon,
+                ),
+                title: Text(k, style: gayaTeks(weight: FontWeight.w600)),
+                trailing: k == _kategori
+                    ? const Icon(LucideIcons.check, color: AppColors.limeDeep)
+                    : null,
+                onTap: () => Navigator.pop(context, k),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (pilih == null || pilih == _kategori || !mounted) return;
+    setState(() => _kategori = pilih);
+    _berubah();
+  }
+
+  /// Tombol "Tambah bahan atau sub-resep": pilih jenisnya dulu.
+  Future<void> _tambahBahanAtauSub() async {
+    FocusScope.of(context).unfocus();
+    final jenis = await showModalBottomSheet<int>(
+      context: context,
+      showDragHandle: true,
+      backgroundColor: AppColors.card,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const IconTile(
+                ikon: LucideIcons.shoppingBasket,
+                warna: TileWarna.lime,
+                ukuran: 40,
+              ),
+              title: Text('Bahan', style: gayaTeks(weight: FontWeight.w700)),
+              subtitle: const Text('Tepung, mentega, telur, …'),
+              onTap: () => Navigator.pop(context, 0),
+            ),
+            ListTile(
+              leading: const IconTile(
+                ikon: LucideIcons.bookOpen,
+                warna: TileWarna.ungu,
+                ukuran: 40,
+              ),
+              title: Text(
+                'Resep lain (sub-resep)',
+                style: gayaTeks(weight: FontWeight.w700),
+              ),
+              subtitle: const Text('mis. selai buatan sendiri'),
+              onTap: () => Navigator.pop(context, 1),
+            ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (!mounted) return;
+    if (jenis == 0) await _pilihBahan();
+    if (jenis == 1) await _pilihSubResep();
+  }
+
+  void _tambahBiayaBaru() {
+    final baru = _BarisBiaya();
+    setState(() => _tambahBiaya(baru));
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => baru.fokus.requestFocus(),
+    );
+  }
+
+  Widget _form(BuildContext context, String satuanHasil) {
+    // Biaya per baris bahan dari hasil hitung server (dicocokkan lewat nama).
+    final biayaItem = <String, int>{
+      for (final k in _hpp?.komponen ?? const <KomponenBiaya>[])
+        if (k.jenis == JenisKomponen.bahan || k.jenis == JenisKomponen.subResep)
+          k.nama: k.biaya,
+    };
+    final (ikon, warna) = ikonKategori(_kategori);
     return Form(
       key: _kunciForm,
       child: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
+        padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
         children: [
-          TextFormField(
-            controller: _nama,
-            autofocus: _baru,
-            textCapitalization: TextCapitalization.sentences,
-            inputFormatters: [batasHuruf(100)],
-            decoration: const InputDecoration(
-              labelText: 'Nama resep',
-              hintText: 'mis. Nastar',
+          // Nama, kategori, hasil
+          Container(
+            padding: const EdgeInsets.all(14),
+            decoration: BoxDecoration(
+              color: AppColors.card,
+              borderRadius: BorderRadius.circular(22),
             ),
-            validator: (v) =>
-                (v == null || v.trim().isEmpty) ? 'Isi nama resep' : null,
-          ),
-          const SizedBox(height: 16),
-          DropdownButtonFormField<String>(
-            initialValue: _kategori,
-            decoration: const InputDecoration(labelText: 'Kategori'),
-            items: [
-              for (final k in widget.referensi.kategoriResep)
-                DropdownMenuItem(value: k, child: Text(k)),
-            ],
-            onChanged: (v) {
-              setState(() => _kategori = v ?? _kategori);
-              _berubah();
-            },
-          ),
-          const JudulBagian('Hasil satu kali masak'),
-          Row(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Expanded(
-                flex: 2,
-                child: TextFormField(
-                  controller: _hasilJumlah,
-                  keyboardType: const TextInputType.numberWithOptions(
-                    decimal: true,
-                  ),
-                  inputFormatters: [jumlahInputFormatter],
-                  decoration: const InputDecoration(labelText: 'Jumlah'),
-                  validator: _wajibJumlah,
-                ),
-              ),
-              const SizedBox(width: 12),
-              Expanded(
-                flex: 3,
-                child: TextFormField(
-                  controller: _hasilSatuan,
-                  inputFormatters: [batasHuruf(30)],
-                  decoration: InputDecoration(
-                    labelText: 'Satuan',
-                    suffixIcon: PopupMenuButton<String>(
-                      tooltip: 'Pilih satuan',
-                      icon: const Icon(Icons.arrow_drop_down),
-                      itemBuilder: (_) => [
-                        for (final s in _satuanHasil)
-                          PopupMenuItem(value: s, child: Text(s)),
-                      ],
-                      onSelected: (s) => _hasilSatuan.text = s,
+            child: Column(
+              children: [
+                Row(
+                  children: [
+                    Tekan(
+                      label: 'Ganti kategori',
+                      onTap: _pilihKategori,
+                      child: IconTile(ikon: ikon, warna: warna, ukuran: 52),
                     ),
-                  ),
-                  validator: (v) =>
-                      (v == null || v.trim().isEmpty) ? 'Isi satuan' : null,
+                    const SizedBox(width: 12),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text('Nama resep', style: _gayaLabel),
+                          TextFormField(
+                            controller: _nama,
+                            autofocus: _baru,
+                            textCapitalization: TextCapitalization.sentences,
+                            inputFormatters: [batasHuruf(100)],
+                            style: gayaJudul(size: 22),
+                            decoration: _polos(
+                              hint: 'mis. Nastar',
+                              gayaHint: gayaJudul(
+                                size: 22,
+                                color: AppColors.muted.withValues(alpha: 0.5),
+                              ),
+                            ),
+                            validator: (v) => (v == null || v.trim().isEmpty)
+                                ? 'Isi nama resep'
+                                : null,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ],
                 ),
-              ),
-            ],
-          ),
-          const SizedBox(height: 6),
-          Text(
-            'HPP per $satuanHasil = HPP sekali masak dibagi jumlah ini.',
-            style: tema.textTheme.bodySmall?.copyWith(
-              color: tema.colorScheme.onSurfaceVariant,
+                const SizedBox(height: 12),
+                Row(
+                  children: [
+                    Expanded(
+                      child: Tekan(
+                        label: 'Kategori $_kategori',
+                        onTap: _pilihKategori,
+                        child: _KotakAbu(
+                          label: 'Kategori',
+                          child: Row(
+                            children: [
+                              Expanded(
+                                child: Text(
+                                  _kategori,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: _gayaIsiKotak,
+                                ),
+                              ),
+                              const Icon(
+                                LucideIcons.chevronDown,
+                                size: 16,
+                                color: AppColors.muted,
+                              ),
+                            ],
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _KotakAbu(
+                        label: 'Hasil 1 adonan',
+                        child: Row(
+                          children: [
+                            ConstrainedBox(
+                              constraints: const BoxConstraints(
+                                minWidth: 12,
+                                maxWidth: 56,
+                              ),
+                              child: IntrinsicWidth(
+                                child: Semantics(
+                                  label: 'Jumlah hasil',
+                                  child: TextFormField(
+                                    controller: _hasilJumlah,
+                                    keyboardType:
+                                        const TextInputType.numberWithOptions(
+                                          decimal: true,
+                                        ),
+                                    inputFormatters: [jumlahInputFormatter],
+                                    style: _gayaIsiKotak,
+                                    decoration: _polos(hint: '1'),
+                                    validator: _wajibJumlah,
+                                  ),
+                                ),
+                              ),
+                            ),
+                            const SizedBox(width: 4),
+                            Expanded(
+                              child: Semantics(
+                                label: 'Satuan hasil',
+                                child: TextFormField(
+                                  controller: _hasilSatuan,
+                                  inputFormatters: [batasHuruf(30)],
+                                  style: _gayaIsiKotak,
+                                  decoration: _polos(hint: 'porsi'),
+                                  validator: (v) =>
+                                      (v == null || v.trim().isEmpty)
+                                      ? 'Isi satuan'
+                                      : null,
+                                ),
+                              ),
+                            ),
+                            PopupMenuButton<String>(
+                              tooltip: 'Pilih satuan hasil',
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(),
+                              icon: const Icon(
+                                LucideIcons.chevronDown,
+                                size: 16,
+                                color: AppColors.muted,
+                              ),
+                              itemBuilder: (_) => [
+                                for (final s in _satuanHasil)
+                                  PopupMenuItem(value: s, child: Text(s)),
+                              ],
+                              onSelected: (s) => _hasilSatuan.text = s,
+                            ),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              ],
             ),
           ),
-          JudulBagian(
+          const SizedBox(height: 18),
+
+          // Bahan
+          _JudulBagian(
             'Bahan',
-            aksi: TextButton.icon(
-              onPressed: _pilihBahan,
-              icon: const Icon(Icons.add),
-              label: const Text('Tambah'),
-            ),
+            keterangan: _hpp == null
+                ? null
+                : '${formatRupiah(_hpp!.totalBahan)} / adonan',
           ),
-          if (_baris.isEmpty)
-            OutlinedButton.icon(
-              onPressed: _pilihBahan,
-              icon: const Icon(Icons.add),
-              label: const Text('Pilih bahan pertama'),
-            ),
-          for (final b in _baris)
+          for (final b in _baris) ...[
             _KartuBaris(
               key: ObjectKey(b),
               baris: b,
+              ikon: b.subResepId != null
+                  ? (LucideIcons.bookOpen, TileWarna.ungu)
+                  : ikonKategori(_bahanById(b.bahanId)?.kategori ?? ''),
+              biaya: biayaItem[b.nama],
               pilihanSatuan: widget.referensi.satuanSedimensi(b.satuanAcuan),
               validator: _wajibJumlah,
               onSatuan: (s) {
@@ -560,62 +740,339 @@ class _EditorState extends ConsumerState<_Editor> {
               },
               onHapus: () => _hapusBaris(b),
             ),
-          Align(
-            alignment: Alignment.centerLeft,
-            child: TextButton.icon(
-              onPressed: _pilihSubResep,
-              icon: const Icon(Icons.menu_book_outlined),
-              label: const Text('Pakai resep lain (sub-resep)'),
-            ),
+            const SizedBox(height: 6),
+          ],
+          _TombolGarisPutus(
+            label: 'Tambah bahan atau sub-resep',
+            onTap: _tambahBahanAtauSub,
           ),
-          JudulBagian(
-            'Biaya lain',
-            aksi: TextButton.icon(
-              onPressed: () {
-                final baru = _BarisBiaya();
-                setState(() => _tambahBiaya(baru));
-                WidgetsBinding.instance.addPostFrameCallback(
-                  (_) => baru.fokus.requestFocus(),
-                );
-              },
-              icon: const Icon(Icons.add),
-              label: const Text('Tambah'),
+          if (_baris.isNotEmpty || _biaya.isNotEmpty)
+            Padding(
+              padding: const EdgeInsets.only(top: 6),
+              child: Text(
+                'Geser baris ke kiri untuk menghapus.',
+                textAlign: TextAlign.center,
+                style: gayaTeks(size: 11, color: AppColors.muted),
+              ),
             ),
-          ),
-          Text(
-            'Gas, listrik, kemasan, label. "Per batch" dibayar sekali '
-            'masak; "per porsi" dibayar untuk setiap porsi.',
-            style: tema.textTheme.bodySmall?.copyWith(
-              color: tema.colorScheme.onSurfaceVariant,
-            ),
-          ),
-          const SizedBox(height: 8),
-          for (final b in _biaya)
+          const SizedBox(height: 18),
+
+          // Biaya lain
+          const _JudulBagian('Biaya lain'),
+          for (final b in _biaya) ...[
             _KartuBiaya(
               key: ObjectKey(b),
               biaya: b,
+              satuanHasil: satuanHasil,
               onBasis: (basis) {
                 setState(() => b.basis = basis);
                 _berubah();
               },
               onHapus: () => _hapusBiaya(b),
             ),
-          const JudulBagian('Harga jual (opsional)'),
-          TextFormField(
-            controller: _hargaJual,
-            keyboardType: TextInputType.number,
-            inputFormatters: [RupiahInputFormatter()],
-            validator: (v) =>
-                (v ?? '').trim().isNotEmpty && parseRupiah(v!) == 0
-                ? 'Harga jual harus lebih dari Rp0'
-                : null,
-            decoration: InputDecoration(
-              labelText: 'Harga jual per $satuanHasil',
-              prefixText: 'Rp ',
-              helperText: 'Kosongkan jika belum menentukan harga.',
+            const SizedBox(height: 6),
+          ],
+          _TombolGarisPutus(
+            label: 'Tambah gas, listrik, kemasan…',
+            onTap: _tambahBiayaBaru,
+          ),
+          const SizedBox(height: 18),
+
+          // Harga jual
+          const _JudulBagian('Harga jual'),
+          _BarisPutih(
+            child: Row(
+              children: [
+                const IconTile(
+                  ikon: LucideIcons.banknote,
+                  warna: TileWarna.lime,
+                  ukuran: 30,
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        'Per $satuanHasil',
+                        style: gayaTeks(size: 14, weight: FontWeight.w600),
+                      ),
+                      Text(
+                        'Kosongkan jika belum ditentukan',
+                        style: gayaTeks(size: 11, color: AppColors.muted),
+                      ),
+                    ],
+                  ),
+                ),
+                _IsianRupiah(
+                  controller: _hargaJual,
+                  semantik: 'Harga jual per $satuanHasil',
+                  validator: (v) =>
+                      (v ?? '').trim().isNotEmpty && parseRupiah(v!) == 0
+                      ? 'Harga jual harus lebih dari Rp0'
+                      : null,
+                ),
+              ],
             ),
           ),
         ],
+      ),
+    );
+  }
+}
+
+TextStyle get _gayaLabel =>
+    gayaTeks(size: 11, weight: FontWeight.w600, color: AppColors.muted);
+
+TextStyle get _gayaIsiKotak => gayaTeks(size: 14, weight: FontWeight.w700);
+
+/// Isian tanpa garis/latar: menyatu dengan kartu di sekitarnya.
+/// Pesan galat disembunyikan (ruangnya sempit); pengguna diberi tahu lewat snackbar.
+InputDecoration _polos({String? hint, TextStyle? gayaHint, String? prefix}) =>
+    InputDecoration(
+      hintText: hint,
+      hintStyle: gayaHint ?? gayaTeks(size: 14, color: AppColors.muted),
+      prefixText: prefix,
+      border: InputBorder.none,
+      enabledBorder: InputBorder.none,
+      focusedBorder: InputBorder.none,
+      errorBorder: InputBorder.none,
+      focusedErrorBorder: InputBorder.none,
+      filled: false,
+      isDense: true,
+      contentPadding: EdgeInsets.zero,
+      errorStyle: const TextStyle(fontSize: 0, height: 0),
+    );
+
+class _KepalaEditor extends StatelessWidget {
+  const _KepalaEditor({
+    required this.judul,
+    required this.menyimpan,
+    required this.onSimpan,
+  });
+
+  final String judul;
+  final bool menyimpan;
+  final VoidCallback onSimpan;
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      height: 44,
+      child: Row(
+        children: [
+          Tekan(
+            label: 'Tutup',
+            onTap: () => Navigator.maybePop(context),
+            child: Container(
+              width: 44,
+              height: 44,
+              decoration: BoxDecoration(
+                color: AppColors.card,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: const Icon(LucideIcons.x, size: 20, color: AppColors.ink),
+            ),
+          ),
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(
+                judul,
+                textAlign: TextAlign.center,
+                style: gayaTeks(weight: FontWeight.w700),
+              ),
+            ),
+          ),
+          Tekan(
+            label: 'Simpan resep',
+            onTap: menyimpan ? null : onSimpan,
+            child: AnimatedContainer(
+              duration: AppMotion.of(context, AppMotion.fast),
+              height: 44,
+              padding: const EdgeInsets.symmetric(horizontal: 16),
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                color: menyimpan ? AppColors.limeSoft : AppColors.lime,
+                borderRadius: BorderRadius.circular(14),
+              ),
+              child: menyimpan
+                  ? const SizedBox.square(
+                      dimension: 18,
+                      child: CircularProgressIndicator(
+                        strokeWidth: 2,
+                        color: AppColors.ink,
+                      ),
+                    )
+                  : Text(
+                      'Simpan',
+                      style: gayaTeks(size: 14, weight: FontWeight.w700),
+                    ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _JudulBagian extends StatelessWidget {
+  const _JudulBagian(this.judul, {this.keterangan});
+
+  final String judul;
+  final String? keterangan;
+
+  @override
+  Widget build(BuildContext context) {
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 8),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.baseline,
+        textBaseline: TextBaseline.alphabetic,
+        children: [
+          Expanded(
+            child: Semantics(
+              header: true,
+              child: Text(judul, style: gayaJudul(size: 17)),
+            ),
+          ),
+          if (keterangan != null)
+            Text(
+              keterangan!,
+              style: gayaTeks(size: 12, color: AppColors.muted),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Kotak abu-abu berlabel di kartu atas (Kategori, Hasil 1 adonan).
+class _KotakAbu extends StatelessWidget {
+  const _KotakAbu({required this.label, required this.child});
+
+  final String label;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+      decoration: BoxDecoration(
+        color: AppColors.page,
+        borderRadius: BorderRadius.circular(14),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(label, style: _gayaLabel),
+          const SizedBox(height: 2),
+          child,
+        ],
+      ),
+    );
+  }
+}
+
+/// Baris putih radius 16 (bahan, biaya, harga jual).
+class _BarisPutih extends StatelessWidget {
+  const _BarisPutih({required this.child});
+
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      constraints: const BoxConstraints(minHeight: 48),
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(16),
+      ),
+      child: child,
+    );
+  }
+}
+
+/// Geser ke kiri untuk menghapus (latar merah dengan ikon tempat sampah).
+class _BisaDihapus extends StatelessWidget {
+  const _BisaDihapus({
+    required this.kunci,
+    required this.label,
+    required this.onHapus,
+    required this.child,
+  });
+
+  final Key kunci;
+  final String label;
+  final VoidCallback onHapus;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      // Pembaca layar tidak bisa menggeser: sediakan aksi hapus.
+      customSemanticsActions: {CustomSemanticsAction(label: label): onHapus},
+      child: Dismissible(
+        key: kunci,
+        direction: DismissDirection.endToStart,
+        onDismissed: (_) => onHapus(),
+        background: Container(
+          alignment: Alignment.centerRight,
+          padding: const EdgeInsets.only(right: 18),
+          decoration: BoxDecoration(
+            color: TileWarna.merah.latar,
+            borderRadius: BorderRadius.circular(16),
+          ),
+          child: Icon(
+            LucideIcons.trash2,
+            size: 20,
+            color: TileWarna.merah.ikon,
+          ),
+        ),
+        child: child,
+      ),
+    );
+  }
+}
+
+/// Isian rupiah rata kanan yang melebar sesuai isinya.
+class _IsianRupiah extends StatelessWidget {
+  const _IsianRupiah({
+    required this.controller,
+    required this.semantik,
+    this.validator,
+  });
+
+  final TextEditingController controller;
+  final String semantik;
+  final FormFieldValidator<String>? validator;
+
+  @override
+  Widget build(BuildContext context) {
+    return ConstrainedBox(
+      constraints: const BoxConstraints(minWidth: 56, maxWidth: 120),
+      child: IntrinsicWidth(
+        child: Semantics(
+          label: semantik,
+          child: TextFormField(
+            controller: controller,
+            keyboardType: TextInputType.number,
+            inputFormatters: [RupiahInputFormatter()],
+            textAlign: TextAlign.right,
+            style: gayaTeks(size: 13, weight: FontWeight.w700),
+            decoration: _polos(
+              hint: '0',
+              prefix: 'Rp',
+              gayaHint: gayaTeks(
+                size: 13,
+                weight: FontWeight.w700,
+                color: AppColors.muted,
+              ),
+            ),
+            validator: validator,
+          ),
+        ),
       ),
     );
   }
@@ -625,6 +1082,8 @@ class _KartuBaris extends StatelessWidget {
   const _KartuBaris({
     super.key,
     required this.baris,
+    required this.ikon,
+    required this.biaya,
     required this.pilihanSatuan,
     required this.validator,
     required this.onSatuan,
@@ -632,6 +1091,10 @@ class _KartuBaris extends StatelessWidget {
   });
 
   final _Baris baris;
+  final (IconData, TileWarna) ikon;
+
+  /// Biaya baris ini per adonan (dari server), `null` jika belum dihitung.
+  final int? biaya;
   final List<Satuan> pilihanSatuan;
   final FormFieldValidator<String> validator;
   final ValueChanged<String> onSatuan;
@@ -639,80 +1102,88 @@ class _KartuBaris extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tema = Theme.of(context);
-    final ada = pilihanSatuan.any((s) => s.kode == baris.satuan);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 4, 4, 12),
-        child: Column(
+    return _BisaDihapus(
+      kunci: ObjectKey(baris),
+      label: 'Hapus ${baris.nama} dari resep',
+      onHapus: onHapus,
+      child: _BarisPutih(
+        child: Row(
           children: [
-            Row(
-              children: [
-                if (baris.subResepId != null)
-                  Padding(
-                    padding: const EdgeInsets.only(right: 6),
-                    child: Icon(
-                      Icons.menu_book,
-                      size: 18,
-                      color: tema.colorScheme.primary,
-                    ),
-                  ),
-                Expanded(
-                  child: Text(
-                    baris.nama,
-                    style: tema.textTheme.titleSmall?.copyWith(
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-                IconButton(
-                  tooltip: 'Hapus dari resep',
-                  onPressed: onHapus,
-                  icon: const Icon(Icons.close),
-                ),
-              ],
+            IconTile(ikon: ikon.$1, warna: ikon.$2, ukuran: 30),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Text(
+                baris.nama,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: gayaTeks(size: 14, weight: FontWeight.w600),
+              ),
             ),
-            Padding(
-              padding: const EdgeInsets.only(right: 8),
+            const SizedBox(width: 8),
+            // Jumlah + satuan dalam satu pil abu-abu.
+            Container(
+              padding: const EdgeInsets.only(left: 8),
+              decoration: BoxDecoration(
+                color: AppColors.page,
+                borderRadius: BorderRadius.circular(8),
+              ),
               child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
                 children: [
-                  Expanded(
-                    child: TextFormField(
-                      controller: baris.jumlah,
-                      focusNode: baris.fokus,
-                      keyboardType: const TextInputType.numberWithOptions(
-                        decimal: true,
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(
+                      minWidth: 12,
+                      maxWidth: 64,
+                    ),
+                    child: IntrinsicWidth(
+                      child: Semantics(
+                        label: 'Jumlah ${baris.nama}',
+                        child: TextFormField(
+                          controller: baris.jumlah,
+                          focusNode: baris.fokus,
+                          keyboardType: const TextInputType.numberWithOptions(
+                            decimal: true,
+                          ),
+                          inputFormatters: [jumlahInputFormatter],
+                          textAlign: TextAlign.right,
+                          style: gayaTeks(size: 12, weight: FontWeight.w600),
+                          decoration: _polos(
+                            hint: '0',
+                            gayaHint: gayaTeks(
+                              size: 12,
+                              weight: FontWeight.w600,
+                              color: AppColors.muted,
+                            ),
+                          ),
+                          validator: validator,
+                        ),
                       ),
-                      inputFormatters: [jumlahInputFormatter],
-                      decoration: const InputDecoration(
-                        labelText: 'Jumlah',
-                        isDense: true,
-                      ),
-                      validator: validator,
                     ),
                   ),
-                  const SizedBox(width: 8),
-                  SizedBox(
-                    width: 120,
-                    child: DropdownButtonFormField<String>(
-                      initialValue: ada ? baris.satuan : null,
-                      isExpanded: true,
-                      decoration: const InputDecoration(
-                        labelText: 'Satuan',
-                        isDense: true,
+                  PopupMenuButton<String>(
+                    tooltip: 'Satuan ${baris.nama}',
+                    onSelected: onSatuan,
+                    itemBuilder: (_) => [
+                      for (final s in pilihanSatuan)
+                        PopupMenuItem(value: s.kode, child: Text(s.label)),
+                    ],
+                    child: Padding(
+                      padding: const EdgeInsets.fromLTRB(4, 4, 8, 4),
+                      child: Text(
+                        baris.satuan,
+                        style: gayaTeks(size: 12, weight: FontWeight.w600),
                       ),
-                      items: [
-                        for (final s in pilihanSatuan)
-                          DropdownMenuItem(value: s.kode, child: Text(s.label)),
-                      ],
-                      validator: (v) => v == null ? 'Pilih satuan' : null,
-                      onChanged: (v) {
-                        if (v != null) onSatuan(v);
-                      },
                     ),
                   ),
                 ],
+              ),
+            ),
+            SizedBox(
+              width: 76,
+              child: Text(
+                biaya == null ? '—' : formatRupiah(biaya!),
+                textAlign: TextAlign.right,
+                style: gayaTeks(size: 13, weight: FontWeight.w700),
               ),
             ),
           ],
@@ -726,73 +1197,81 @@ class _KartuBiaya extends StatelessWidget {
   const _KartuBiaya({
     super.key,
     required this.biaya,
+    required this.satuanHasil,
     required this.onBasis,
     required this.onHapus,
   });
 
   final _BarisBiaya biaya;
+  final String satuanHasil;
   final ValueChanged<BasisBiaya> onBasis;
   final VoidCallback onHapus;
 
+  String _labelBasis(BasisBiaya b) =>
+      b == BasisBiaya.perBatch ? 'Per adonan' : 'Per $satuanHasil';
+
   @override
   Widget build(BuildContext context) {
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 12, 4, 12),
-        child: Column(
+    final (ikon, warna) = biaya.basis == BasisBiaya.perBatch
+        ? (LucideIcons.flame, TileWarna.merah)
+        : (LucideIcons.package, TileWarna.ungu);
+    return _BisaDihapus(
+      kunci: ObjectKey(biaya),
+      label: 'Hapus biaya',
+      onHapus: onHapus,
+      child: _BarisPutih(
+        child: Row(
           children: [
-            Row(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Expanded(
-                  flex: 3,
-                  child: TextFormField(
-                    controller: biaya.nama,
-                    focusNode: biaya.fokus,
-                    textCapitalization: TextCapitalization.sentences,
-                    inputFormatters: [batasHuruf(100)],
-                    decoration: const InputDecoration(
-                      labelText: 'Nama biaya',
-                      hintText: 'mis. Gas & listrik',
-                      isDense: true,
+            IconTile(ikon: ikon, warna: warna, ukuran: 30),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Semantics(
+                    label: 'Nama biaya',
+                    child: TextFormField(
+                      controller: biaya.nama,
+                      focusNode: biaya.fokus,
+                      textCapitalization: TextCapitalization.sentences,
+                      inputFormatters: [batasHuruf(100)],
+                      style: gayaTeks(size: 14, weight: FontWeight.w600),
+                      decoration: _polos(hint: 'mis. Gas dan listrik'),
                     ),
                   ),
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  flex: 2,
-                  child: TextFormField(
-                    controller: biaya.nominal,
-                    keyboardType: TextInputType.number,
-                    inputFormatters: [RupiahInputFormatter()],
-                    decoration: const InputDecoration(
-                      labelText: 'Nominal',
-                      prefixText: 'Rp ',
-                      isDense: true,
+                  PopupMenuButton<BasisBiaya>(
+                    tooltip: 'Dibayar per adonan atau per $satuanHasil',
+                    onSelected: onBasis,
+                    itemBuilder: (_) => [
+                      for (final b in BasisBiaya.values)
+                        PopupMenuItem(value: b, child: Text(_labelBasis(b))),
+                    ],
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 2),
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Text(
+                            _labelBasis(biaya.basis),
+                            style: gayaTeks(size: 11, color: AppColors.muted),
+                          ),
+                          const Icon(
+                            LucideIcons.chevronDown,
+                            size: 12,
+                            color: AppColors.muted,
+                          ),
+                        ],
+                      ),
                     ),
-                    validator: (v) =>
-                        parseRupiah(v ?? '') == null ? 'Isi nominal' : null,
                   ),
-                ),
-                IconButton(
-                  tooltip: 'Hapus biaya',
-                  onPressed: onHapus,
-                  icon: const Icon(Icons.close),
-                ),
-              ],
-            ),
-            const SizedBox(height: 8),
-            Align(
-              alignment: Alignment.centerLeft,
-              child: SegmentedButton<BasisBiaya>(
-                segments: [
-                  for (final b in BasisBiaya.values)
-                    ButtonSegment(value: b, label: Text(b.label)),
                 ],
-                selected: {biaya.basis},
-                showSelectedIcon: false,
-                onSelectionChanged: (s) => onBasis(s.first),
               ),
+            ),
+            _IsianRupiah(
+              controller: biaya.nominal,
+              semantik: 'Nominal biaya',
+              validator: (v) =>
+                  parseRupiah(v ?? '') == null ? 'Isi nominal' : null,
             ),
           ],
         ),
@@ -801,115 +1280,169 @@ class _KartuBiaya extends StatelessWidget {
   }
 }
 
-/// Panel bawah: HPP live + tombol simpan.
+/// Tombol garis putus-putus hijau: "+ Tambah …".
+class _TombolGarisPutus extends StatelessWidget {
+  const _TombolGarisPutus({required this.label, required this.onTap});
+
+  final String label;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    return Tekan(
+      label: label,
+      onTap: onTap,
+      child: CustomPaint(
+        foregroundPainter: const _GarisPutus(),
+        child: Container(
+          height: 40,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: Colors.white.withValues(alpha: 0.6),
+            borderRadius: BorderRadius.circular(14),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              const Icon(LucideIcons.plus, size: 16, color: AppColors.limeDeep),
+              const SizedBox(width: 6),
+              Flexible(
+                child: Text(
+                  label,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: gayaTeks(
+                    size: 13,
+                    weight: FontWeight.w700,
+                    color: AppColors.limeDeep,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _GarisPutus extends CustomPainter {
+  const _GarisPutus();
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cat = Paint()
+      ..color = const Color(0xFF9DBA3A)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.5;
+    final jalur = Path()
+      ..addRRect(
+        RRect.fromRectAndRadius(
+          Offset.zero & size,
+          const Radius.circular(14),
+        ).deflate(0.75),
+      );
+    for (final m in jalur.computeMetrics()) {
+      for (var d = 0.0; d < m.length; d += 9) {
+        canvas.drawPath(m.extractPath(d, d + 5), cat);
+      }
+    }
+  }
+
+  @override
+  bool shouldRepaint(_GarisPutus old) => false;
+}
+
+/// Bar bawah gelap: modal per porsi live + status margin.
 class _PanelHpp extends StatelessWidget {
   const _PanelHpp({
     required this.hpp,
     required this.galat,
     required this.menghitung,
     required this.satuanHasil,
-    required this.menyimpan,
-    required this.tampilkanSimpan,
-    required this.onSimpan,
   });
 
-  final bool tampilkanSimpan;
   final RincianHpp? hpp;
   final String? galat;
   final bool menghitung;
   final String satuanHasil;
-  final bool menyimpan;
-  final VoidCallback onSimpan;
 
   @override
   Widget build(BuildContext context) {
-    final tema = Theme.of(context);
     final h = hpp;
-    final redup = tema.textTheme.bodySmall?.copyWith(
-      color: tema.colorScheme.onSurfaceVariant,
-    );
-    return Material(
-      color: tema.colorScheme.surfaceContainer,
-      elevation: 8,
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Row(
+    final status = h?.status;
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 6, 20, 16),
+      child: Container(
+        constraints: const BoxConstraints(minHeight: 66),
+        padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.ink,
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Row(
-                          children: [
-                            Text('HPP per $satuanHasil', style: redup),
-                            if (menghitung) ...[
-                              const SizedBox(width: 8),
-                              const SizedBox.square(
-                                dimension: 12,
-                                child: CircularProgressIndicator(
-                                  strokeWidth: 2,
-                                ),
-                              ),
-                            ],
-                          ],
+                  Row(
+                    children: [
+                      Flexible(
+                        child: Text(
+                          'Modal per $satuanHasil · dihitung langsung',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: gayaTeks(
+                            size: 11,
+                            color: AppColors.onInkMuted,
+                          ),
                         ),
-                        Text(
-                          h == null ? '—' : formatRupiah(h.hppPerPorsi),
-                          style: tema.textTheme.headlineSmall?.copyWith(
-                            fontWeight: FontWeight.w800,
-                            color: galat == null
-                                ? tema.colorScheme.primary
-                                : tema.colorScheme.outline,
+                      ),
+                      if (menghitung) ...[
+                        const SizedBox(width: 6),
+                        const SizedBox.square(
+                          dimension: 10,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 1.5,
+                            color: AppColors.lime,
                           ),
                         ),
                       ],
+                    ],
+                  ),
+                  Text(
+                    h == null ? '—' : formatRupiah(h.hppPerPorsi),
+                    style: gayaJudul(
+                      size: 24,
+                      color: galat == null
+                          ? AppColors.lime
+                          : AppColors.onInkMuted,
                     ),
                   ),
-                  if (h != null)
-                    Column(
-                      crossAxisAlignment: CrossAxisAlignment.end,
-                      children: [
-                        Text('Sekali masak', style: redup),
-                        Text(
-                          formatRupiah(h.hppBatch),
-                          style: tema.textTheme.titleMedium?.copyWith(
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                        Text(
-                          'bahan ${formatRupiah(h.totalBahan)}',
-                          style: redup,
-                        ),
-                      ],
+                  if (galat != null)
+                    Text(
+                      galat!,
+                      style: gayaTeks(
+                        size: 11,
+                        color: h == null
+                            ? AppColors.onInkMuted
+                            : AppColors.rugiOnInk,
+                      ),
                     ),
                 ],
               ),
-              if (galat != null) ...[
-                const SizedBox(height: 4),
-                Text(
-                  galat!,
-                  style: tema.textTheme.bodySmall?.copyWith(
-                    color: h == null
-                        ? tema.colorScheme.onSurfaceVariant
-                        : tema.colorScheme.error,
-                  ),
-                ),
-              ],
-              if (tampilkanSimpan) ...[
-                const SizedBox(height: 10),
-                FilledButton(
-                  onPressed: menyimpan ? null : onSimpan,
-                  child: Text(menyimpan ? 'Menyimpan…' : 'Simpan resep'),
-                ),
-              ],
+            ),
+            if (status != null && galat == null) ...[
+              const SizedBox(width: 10),
+              StatusChip(
+                status,
+                key: ValueKey(status),
+                margin: h!.marginAktualPersen,
+              ),
             ],
-          ),
+          ],
         ),
       ),
     );

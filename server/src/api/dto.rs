@@ -408,6 +408,17 @@ impl TryFrom<&RincianHpp> for RincianHppDto {
 }
 
 /// Hitung HPP resep yang sedang diedit (belum disimpan).
+/// Hasil `POST /api/hitung/hpp-draf`: rincian HPP + status margin jual langsung.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct HppDrafDto {
+    #[serde(flatten)]
+    pub rincian: RincianHppDto,
+    /// "AMAN", "TIPIS", "RUGI", atau "BELUM_ADA_HARGA"
+    pub status: StatusMargin,
+    /// Margin aktual jual langsung (komisi 0%). `None` jika belum ada harga jual.
+    pub margin_aktual_persen: Option<f64>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct HitungDrafDto {
     /// Isi jika sedang mengedit resep yang sudah ada.

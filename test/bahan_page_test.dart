@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:takar/core/api_client.dart';
+import 'package:takar/core/desain.dart';
 import 'package:takar/core/takar_repo.dart';
 import 'package:takar/features/bahan/bahan_page.dart';
 
@@ -39,7 +40,11 @@ Widget _app(TakarRepo repo) => ProviderScope(
 );
 
 void main() {
-  setUpAll(() => initializeDateFormatting('id_ID'));
+  setUpAll(() {
+    pakaiGoogleFonts = false;
+    latarBergerak = false;
+    return initializeDateFormatting('id_ID');
+  });
 
   testWidgets('menampilkan bahan, bisa dicari & difilter', (tester) async {
     final kemarin = DateTime.now().toUtc().subtract(const Duration(days: 1));
@@ -75,8 +80,8 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('Telur'), findsOneWidget);
-    expect(find.textContaining('Rp14.000 / 1 kg'), findsOneWidget);
-    expect(find.textContaining('diperbarui kemarin'), findsNWidgets(2));
+    expect(find.text('Rp14.000 / kg · kemarin'), findsOneWidget);
+    expect(find.text('Rp2.000 / butir · kemarin'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), 'tepung');
     await tester.pump();
@@ -84,7 +89,7 @@ void main() {
     expect(find.text('Tepung terigu'), findsOneWidget);
 
     await tester.enterText(find.byType(TextField), '');
-    await tester.tap(find.widgetWithText(ChoiceChip, 'Protein'));
+    await tester.tap(find.text('Protein'));
     await tester.pump();
     expect(find.text('Telur'), findsOneWidget);
     expect(find.text('Tepung terigu'), findsNothing);

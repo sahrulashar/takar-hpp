@@ -442,6 +442,8 @@ class RincianHpp {
     required this.hppBatch,
     required this.hppPerPorsi,
     required this.komponen,
+    this.status,
+    this.marginAktualPersen,
   });
 
   factory RincianHpp.fromJson(Map<String, dynamic> j) => RincianHpp(
@@ -454,6 +456,10 @@ class RincianHpp {
       for (final k in j['komponen'] as List<dynamic>)
         KomponenBiaya.fromJson(k as Map<String, dynamic>),
     ],
+    status: j['status'] == null
+        ? null
+        : StatusMargin.dariKode(j['status'] as String),
+    marginAktualPersen: (j['margin_aktual_persen'] as num?)?.toDouble(),
   );
 
   final int totalBahan;
@@ -462,6 +468,10 @@ class RincianHpp {
   final int hppBatch;
   final int hppPerPorsi;
   final List<KomponenBiaya> komponen;
+
+  /// Hanya dari HPP draf: status margin jual langsung untuk harga jual isian.
+  final StatusMargin? status;
+  final double? marginAktualPersen;
 }
 
 // ---------- Fase 4: harga jual, channel, dashboard, update harga ----------
