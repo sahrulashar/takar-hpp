@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/desain.dart';
 import '../../core/format_angka.dart';
 import '../../core/model.dart';
 import '../../core/takar_repo.dart';
@@ -26,10 +27,14 @@ class ResepPage extends ConsumerWidget {
           ],
         ),
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.push('/resep/baru'),
-        icon: const Icon(Icons.add),
-        label: const Text('Resep baru'),
+      // Naik di atas navigasi bawah melayang.
+      floatingActionButton: Padding(
+        padding: EdgeInsets.only(bottom: ruangBawah(context)),
+        child: FloatingActionButton.extended(
+          onPressed: () => context.push('/resep/baru'),
+          icon: const Icon(Icons.add),
+          label: const Text('Resep baru'),
+        ),
       ),
       body: switch (resep) {
         AsyncData(:final value) when value.isEmpty => ListView(
@@ -50,7 +55,7 @@ class ResepPage extends ConsumerWidget {
         AsyncData(:final value) => RefreshIndicator(
           onRefresh: () => ref.refresh(daftarResepProvider.future),
           child: ListView.builder(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 96),
+            padding: EdgeInsets.fromLTRB(12, 4, 12, 96 + ruangBawah(context)),
             itemCount: value.length,
             itemBuilder: (context, i) => _KartuResep(value[i]),
           ),

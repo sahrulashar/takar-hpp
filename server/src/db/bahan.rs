@@ -280,6 +280,7 @@ pub async fn riwayat(pool: &MySqlPool, usaha_id: i64, id: i64) -> Hasil<Vec<Riwa
 pub struct RiwayatUsaha {
     pub bahan_id: i64,
     pub nama: String,
+    pub kategori: String,
     pub harga_beli: i64,
     pub jumlah_beli: Decimal,
     pub satuan_beli: String,
@@ -290,7 +291,7 @@ pub struct RiwayatUsaha {
 /// Semua riwayat harga bahan milik usaha, urut per bahan dari yang paling lama.
 pub async fn riwayat_usaha(pool: &MySqlPool, usaha_id: i64, hari: i64) -> Hasil<Vec<RiwayatUsaha>> {
     Ok(sqlx::query_as(
-        "SELECT r.bahan_id, b.nama, r.harga_beli, r.jumlah_beli, r.satuan_beli,          CAST(r.tanggal >= UTC_TIMESTAMP() - INTERVAL ? DAY AS SIGNED) AS dalam_jendela          FROM riwayat_harga r JOIN bahan b ON b.id = r.bahan_id          WHERE b.usaha_id = ? ORDER BY r.bahan_id, r.tanggal, r.id",
+        "SELECT r.bahan_id, b.nama, b.kategori, r.harga_beli, r.jumlah_beli, r.satuan_beli,          CAST(r.tanggal >= UTC_TIMESTAMP() - INTERVAL ? DAY AS SIGNED) AS dalam_jendela          FROM riwayat_harga r JOIN bahan b ON b.id = r.bahan_id          WHERE b.usaha_id = ? ORDER BY r.bahan_id, r.tanggal, r.id",
     )
     .bind(hari)
     .bind(usaha_id)

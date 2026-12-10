@@ -105,12 +105,13 @@ class Pengaturan {
     String? namaUsaha,
     double? targetMarginPersen,
     int? pembulatan,
+    int? biayaTetapBulanan,
     bool? onboardingSelesai,
   }) => Pengaturan(
     namaUsaha: namaUsaha ?? this.namaUsaha,
     targetMarginPersen: targetMarginPersen ?? this.targetMarginPersen,
     pembulatan: pembulatan ?? this.pembulatan,
-    biayaTetapBulanan: biayaTetapBulanan,
+    biayaTetapBulanan: biayaTetapBulanan ?? this.biayaTetapBulanan,
     onboardingSelesai: onboardingSelesai ?? this.onboardingSelesai,
   );
 }
@@ -211,7 +212,9 @@ class RingkasanResep {
     required this.hargaJual,
     required this.hppPerPorsi,
     required this.status,
+    required this.marginAktualPersen,
     required this.galat,
+    this.alasan,
   });
 
   factory RingkasanResep.fromJson(Map<String, dynamic> j) => RingkasanResep(
@@ -223,7 +226,9 @@ class RingkasanResep {
     hargaJual: j['harga_jual'] as int?,
     hppPerPorsi: j['hpp_per_porsi'] as int?,
     status: StatusMargin.dariKode(j['status'] as String),
+    marginAktualPersen: (j['margin_aktual_persen'] as num?)?.toDouble(),
     galat: j['galat'] as String?,
+    alasan: j['alasan'] as String?,
   );
 
   final int id;
@@ -236,7 +241,13 @@ class RingkasanResep {
   /// null jika HPP gagal dihitung, alasannya di [galat].
   final int? hppPerPorsi;
   final StatusMargin status;
+
+  /// Margin jual langsung; null jika belum ada harga jual.
+  final double? marginAktualPersen;
   final String? galat;
+
+  /// Hanya di dashboard "perlu perhatian", mis. "Mentega naik 25%".
+  final String? alasan;
 }
 
 class ItemResep {
@@ -587,6 +598,7 @@ class BahanNaik {
   const BahanNaik({
     required this.bahanId,
     required this.nama,
+    required this.kategori,
     required this.hargaLama,
     required this.hargaBaru,
     required this.jumlahBeli,
@@ -597,6 +609,7 @@ class BahanNaik {
   factory BahanNaik.fromJson(Map<String, dynamic> j) => BahanNaik(
     bahanId: j['bahan_id'] as int,
     nama: j['nama'] as String,
+    kategori: j['kategori'] as String,
     hargaLama: j['harga_lama'] as int,
     hargaBaru: j['harga_baru'] as int,
     jumlahBeli: (j['jumlah_beli'] as num).toDouble(),
@@ -606,6 +619,7 @@ class BahanNaik {
 
   final int bahanId;
   final String nama;
+  final String kategori;
   final int hargaLama;
   final int hargaBaru;
   final double jumlahBeli;
@@ -622,6 +636,9 @@ class Dashboard {
     required this.jumlahTipis,
     required this.jumlahRugi,
     required this.jumlahBelumAdaHarga,
+    required this.targetMarginPersen,
+    required this.marginRataRataPersen,
+    required this.contohMargin,
     required this.perluPerhatian,
     required this.bahanNaik,
   });
@@ -634,6 +651,12 @@ class Dashboard {
     jumlahTipis: j['jumlah_tipis'] as int,
     jumlahRugi: j['jumlah_rugi'] as int,
     jumlahBelumAdaHarga: j['jumlah_belum_ada_harga'] as int,
+    targetMarginPersen: (j['target_margin_persen'] as num).toDouble(),
+    marginRataRataPersen: (j['margin_rata_rata_persen'] as num?)?.toDouble(),
+    contohMargin: [
+      for (final m in j['contoh_margin'] as List<dynamic>)
+        (m as num).toDouble(),
+    ],
     perluPerhatian: [
       for (final r in j['perlu_perhatian'] as List<dynamic>)
         RingkasanResep.fromJson(r as Map<String, dynamic>),
@@ -651,6 +674,13 @@ class Dashboard {
   final int jumlahTipis;
   final int jumlahRugi;
   final int jumlahBelumAdaHarga;
+  final double targetMarginPersen;
+
+  /// null jika belum ada resep yang punya harga jual.
+  final double? marginRataRataPersen;
+
+  /// Maks. 5 margin resep, urut naik, untuk grafik batang kecil.
+  final List<double> contohMargin;
   final List<RingkasanResep> perluPerhatian;
   final List<BahanNaik> bahanNaik;
 }
@@ -659,6 +689,7 @@ class DampakResep {
   const DampakResep({
     required this.resepId,
     required this.nama,
+    this.kategori = '',
     required this.hppLama,
     required this.hppBaru,
     required this.marginLama,
@@ -670,6 +701,7 @@ class DampakResep {
   factory DampakResep.fromJson(Map<String, dynamic> j) => DampakResep(
     resepId: j['resep_id'] as int,
     nama: j['nama'] as String,
+    kategori: j['kategori'] as String? ?? '',
     hppLama: j['hpp_lama'] as int,
     hppBaru: j['hpp_baru'] as int,
     marginLama: (j['margin_lama'] as num?)?.toDouble(),
@@ -680,6 +712,7 @@ class DampakResep {
 
   final int resepId;
   final String nama;
+  final String kategori;
   final int hppLama;
   final int hppBaru;
   final double? marginLama;
@@ -702,5 +735,95 @@ class HasilHargaMassal {
   );
 
   final int jumlahDiubah;
+  final List<DampakResep> resep;
+}
+
+enum StatusBep {
+  balikModal,
+
+  /// Harga jual ≤ HPP: tidak akan balik modal.
+  tidakBalikModal,
+  belumAdaHarga;
+
+  static StatusBep dariKode(String kode) => switch (kode) {
+    'BALIK_MODAL' => balikModal,
+    'TIDAK_BALIK_MODAL' => tidakBalikModal,
+    _ => belumAdaHarga,
+  };
+}
+
+/// Hasil hitung balik modal (BEP) satu resep. Semua angka dari server.
+class Bep {
+  const Bep({
+    required this.resepId,
+    required this.nama,
+    required this.kategori,
+    required this.hasilSatuan,
+    required this.hppPerPorsi,
+    required this.hargaJual,
+    required this.biayaTetapBulanan,
+    required this.hariBuka,
+    required this.status,
+    required this.kontribusiPerPorsi,
+    required this.porsiPerBulan,
+    required this.porsiPerHari,
+    required this.omzetPerBulan,
+  });
+
+  factory Bep.fromJson(Map<String, dynamic> j) => Bep(
+    resepId: j['resep_id'] as int,
+    nama: j['nama'] as String,
+    kategori: j['kategori'] as String,
+    hasilSatuan: j['hasil_satuan'] as String,
+    hppPerPorsi: j['hpp_per_porsi'] as int,
+    hargaJual: j['harga_jual'] as int?,
+    biayaTetapBulanan: j['biaya_tetap_bulanan'] as int,
+    hariBuka: j['hari_buka'] as int,
+    status: StatusBep.dariKode(j['status'] as String),
+    kontribusiPerPorsi: j['kontribusi_per_porsi'] as int?,
+    porsiPerBulan: j['porsi_per_bulan'] as int?,
+    porsiPerHari: j['porsi_per_hari'] as int?,
+    omzetPerBulan: j['omzet_per_bulan'] as int?,
+  );
+
+  final int resepId;
+  final String nama;
+  final String kategori;
+  final String hasilSatuan;
+  final int hppPerPorsi;
+  final int? hargaJual;
+  final int biayaTetapBulanan;
+  final int hariBuka;
+  final StatusBep status;
+  final int? kontribusiPerPorsi;
+  final int? porsiPerBulan;
+  final int? porsiPerHari;
+  final int? omzetPerBulan;
+}
+
+/// Hasil simulasi perubahan harga satu bahan. Tidak mengubah data.
+class Simulasi {
+  const Simulasi({
+    required this.bahan,
+    required this.persen,
+    required this.hargaBaru,
+    required this.resep,
+  });
+
+  factory Simulasi.fromJson(Map<String, dynamic> j) => Simulasi(
+    bahan: Bahan.fromJson(j['bahan'] as Map<String, dynamic>),
+    persen: (j['persen'] as num).toDouble(),
+    hargaBaru: j['harga_baru'] as int,
+    resep: [
+      for (final r in j['resep'] as List<dynamic>)
+        DampakResep.fromJson(r as Map<String, dynamic>),
+    ],
+  );
+
+  final Bahan bahan;
+  final double persen;
+
+  /// Harga beli baru untuk [Bahan.jumlahBeli] [Bahan.satuanBeli] yang sama.
+  final int hargaBaru;
   final List<DampakResep> resep;
 }

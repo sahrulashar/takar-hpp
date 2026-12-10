@@ -175,6 +175,13 @@ class _FormBahanState extends ConsumerState<_FormBahan> {
         actions: [
           if (!_baru)
             IconButton(
+              tooltip: 'Simulasi kalau harganya naik',
+              onPressed: () =>
+                  context.push('/simulasi?bahan=${widget.awal!.id}'),
+              icon: const Icon(Icons.tune),
+            ),
+          if (!_baru)
+            IconButton(
               tooltip: 'Hapus bahan',
               onPressed: _menyimpan ? null : _hapus,
               icon: const Icon(Icons.delete_outline),

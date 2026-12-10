@@ -7,6 +7,7 @@ import 'package:http/testing.dart';
 import 'package:intl/date_symbol_data_local.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:takar/core/api_client.dart';
+import 'package:takar/core/desain.dart';
 import 'package:takar/core/model.dart';
 import 'package:takar/core/takar_repo.dart';
 import 'package:takar/features/bahan/harga_pasar_page.dart';
@@ -71,6 +72,7 @@ Map<String, Object?> ringkasanNastar(String status) => {
   'harga_jual': 30500,
   'hpp_per_porsi': 19450,
   'status': status,
+  'margin_aktual_persen': 36.23,
   'galat': null,
 };
 
@@ -121,7 +123,22 @@ Widget app(TakarRepo repo, Widget halaman) => ProviderScope(
 );
 
 void main() {
-  setUpAll(() => initializeDateFormatting('id_ID'));
+  setUpAll(() {
+    pakaiGoogleFonts = false;
+    latarBergerak = false;
+    return initializeDateFormatting('id_ID');
+  });
+
+  test('inisial & sapaan beranda', () {
+    expect(inisial('Kue Bu Ani'), 'KB');
+    expect(inisial('dapur'), 'DA');
+    expect(inisial('  '), 'T');
+    expect(sapaan(DateTime(2026, 1, 1, 7)), 'Selamat pagi');
+    expect(sapaan(DateTime(2026, 1, 1, 12)), 'Selamat siang');
+    expect(sapaan(DateTime(2026, 1, 1, 16)), 'Selamat sore');
+    expect(sapaan(DateTime(2026, 1, 1, 21)), 'Selamat malam');
+    expect(sapaan(DateTime(2026, 1, 1, 2)), 'Selamat malam');
+  });
 
   test('teks bagikan WhatsApp berisi HPP, harga jual, dan harga saran', () {
     final h = HargaResep.fromJson(hargaNastar());
@@ -168,11 +185,17 @@ void main() {
         'jumlah_tipis': 1,
         'jumlah_rugi': 0,
         'jumlah_belum_ada_harga': 1,
-        'perlu_perhatian': [ringkasanNastar('TIPIS')],
+        'target_margin_persen': 40.0,
+        'margin_rata_rata_persen': 38.28,
+        'contoh_margin': [36.23, 40.33],
+        'perlu_perhatian': [
+          {...ringkasanNastar('TIPIS'), 'alasan': 'Mentega naik 25%'},
+        ],
         'bahan_naik': [
           {
             'bahan_id': 2,
             'nama': 'Mentega',
+            'kategori': 'Minyak & Lemak',
             'harga_lama': 80000,
             'harga_baru': 100000,
             'jumlah_beli': 1,
@@ -182,16 +205,25 @@ void main() {
         ],
       },
     });
-    await tester.pumpWidget(app(server.repo, const BerandaPage()));
+    await tester.pumpWidget(
+      app(server.repo, BerandaPage(sekarang: DateTime(2026, 12, 10, 8))),
+    );
     await tester.pumpAndSettle();
 
+    expect(find.text('Selamat pagi'), findsOneWidget);
     expect(find.text('Kue Bu Ani'), findsOneWidget);
-    expect(find.text('3'), findsOneWidget);
-    expect(find.text('1 resep belum punya harga jual.'), findsOneWidget);
-    expect(find.text('Update harga pasar hari ini'), findsOneWidget);
+    expect(find.text('KB'), findsOneWidget);
+    // Angka margin bergulir sampai nilai akhirnya
+    expect(find.text('38%'), findsOneWidget);
+    expect(find.text('Target kamu 40% · 3 resep dipantau'), findsOneWidget);
+    expect(find.text('1 aman'), findsOneWidget);
+    expect(find.text('1 tipis'), findsOneWidget);
+    expect(find.text('0 rugi'), findsOneWidget);
+    expect(find.text('Update harga'), findsOneWidget);
     expect(find.text('Nastar'), findsOneWidget);
-    expect(find.text('TIPIS'), findsOneWidget);
-    expect(find.text('Rp80.000 → Rp100.000 / 1 kg'), findsOneWidget);
+    expect(find.text('Mentega naik 25%'), findsOneWidget);
+    expect(find.text('Tipis 36%'), findsOneWidget);
+    expect(find.text('Mentega'), findsOneWidget);
     expect(find.text('+25%'), findsOneWidget);
   });
 
@@ -205,6 +237,9 @@ void main() {
         'jumlah_tipis': 0,
         'jumlah_rugi': 0,
         'jumlah_belum_ada_harga': 0,
+        'target_margin_persen': 40.0,
+        'margin_rata_rata_persen': null,
+        'contoh_margin': <Object>[],
         'perlu_perhatian': <Object>[],
         'bahan_naik': <Object>[],
       },
@@ -212,6 +247,38 @@ void main() {
     await tester.pumpWidget(app(server.repo, const BerandaPage()));
     await tester.pumpAndSettle();
     expect(find.text('Tambah bahan pertama'), findsOneWidget);
+    expect(find.text('Usahamu'), findsOneWidget);
+    // Kartu margin & aksi cepat belum tampil sebelum ada data.
+    expect(find.text('Margin rata-rata menu'), findsNothing);
+  });
+
+  testWidgets('dashboard tanpa harga jual: margin "–" dan arahan', (
+    tester,
+  ) async {
+    final server = ServerTiruan({
+      'GET /dashboard': {
+        'nama_usaha': 'Dapur',
+        'jumlah_bahan': 3,
+        'jumlah_resep': 1,
+        'jumlah_aman': 0,
+        'jumlah_tipis': 0,
+        'jumlah_rugi': 0,
+        'jumlah_belum_ada_harga': 1,
+        'target_margin_persen': 40.0,
+        'margin_rata_rata_persen': null,
+        'contoh_margin': <Object>[],
+        'perlu_perhatian': <Object>[],
+        'bahan_naik': <Object>[],
+      },
+    });
+    await tester.pumpWidget(app(server.repo, const BerandaPage()));
+    await tester.pumpAndSettle();
+    expect(find.text('–'), findsOneWidget);
+    expect(
+      find.textContaining('Belum ada resep yang punya harga jual'),
+      findsOneWidget,
+    );
+    expect(find.textContaining('Tidak ada bahan yang naik'), findsOneWidget);
   });
 
   testWidgets('update harga massal mengirim yang berubah saja', (tester) async {

@@ -150,6 +150,18 @@ pub async fn daftar(pool: &MySqlPool, usaha_id: i64) -> Hasil<Vec<InfoResep>> {
     .await?)
 }
 
+/// id resep → kategori, untuk melengkapi hasil simulasi/update harga.
+pub async fn peta_kategori(
+    pool: &MySqlPool,
+    usaha_id: i64,
+) -> Hasil<std::collections::HashMap<i64, String>> {
+    Ok(daftar(pool, usaha_id)
+        .await?
+        .into_iter()
+        .map(|r| (r.id, r.kategori))
+        .collect())
+}
+
 pub async fn ambil(pool: &MySqlPool, usaha_id: i64, id: i64) -> Hasil<DataResep> {
     let info: InfoResep = sqlx::query_as(concat!(
         "SELECT ",

@@ -1,6 +1,8 @@
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../features/analisis/balik_modal_page.dart';
+import '../features/analisis/simulasi_page.dart';
 import '../features/bahan/bahan_form_page.dart';
 import '../features/bahan/bahan_page.dart';
 import '../features/bahan/harga_pasar_page.dart';
@@ -11,22 +13,35 @@ import '../features/pengaturan/pengaturan_page.dart';
 import '../features/resep/resep_detail_page.dart';
 import '../features/resep/resep_editor_page.dart';
 import '../features/resep/resep_page.dart';
+import 'navigasi.dart';
 
 final _kunciAkar = GlobalKey<NavigatorState>();
 
 int _id(GoRouterState state) => int.parse(state.pathParameters['id']!);
+
+int? _idQuery(GoRouterState state, String nama) =>
+    int.tryParse(state.uri.queryParameters[nama] ?? '');
 
 /// Alamat layar:
 /// - `/` cek server & onboarding, `/onboarding`
 /// - `/beranda` (dashboard), `/pengaturan`
 /// - `/resep`, `/resep/baru`, `/resep/:id`, `/resep/:id/ubah`
 /// - `/bahan`, `/bahan/baru`, `/bahan/harga-pasar`, `/bahan/:id`
+/// - `/balik-modal?resep=ID`, `/simulasi?bahan=ID`
 final router = GoRouter(
   navigatorKey: _kunciAkar,
   initialLocation: '/',
   routes: [
     GoRoute(path: '/', builder: (_, _) => const MulaiPage()),
     GoRoute(path: '/onboarding', builder: (_, _) => const OnboardingPage()),
+    GoRoute(
+      path: '/balik-modal',
+      builder: (_, s) => BalikModalPage(resepId: _idQuery(s, 'resep')),
+    ),
+    GoRoute(
+      path: '/simulasi',
+      builder: (_, s) => SimulasiPage(bahanId: _idQuery(s, 'bahan')),
+    ),
     StatefulShellRoute.indexedStack(
       builder: (_, _, shell) => BerandaShell(shell: shell),
       branches: [
@@ -100,7 +115,8 @@ final router = GoRouter(
   ],
 );
 
-/// Kerangka dengan navigasi bawah: Beranda, Resep, Bahan, Pengaturan.
+/// Kerangka dengan navigasi bawah melayang (design/layar/02-beranda.html):
+/// Beranda, Resep, tombol tambah, Bahan, Lainnya (pengaturan).
 class BerandaShell extends StatelessWidget {
   const BerandaShell({super.key, required this.shell});
 
@@ -109,33 +125,12 @@ class BerandaShell extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
+      extendBody: true,
       body: shell,
-      bottomNavigationBar: NavigationBar(
-        selectedIndex: shell.currentIndex,
-        onDestinationSelected: (i) =>
+      bottomNavigationBar: NavMelayang(
+        indeks: shell.currentIndex,
+        onPilih: (i) =>
             shell.goBranch(i, initialLocation: i == shell.currentIndex),
-        destinations: const [
-          NavigationDestination(
-            icon: Icon(Icons.home_outlined),
-            selectedIcon: Icon(Icons.home),
-            label: 'Beranda',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.menu_book_outlined),
-            selectedIcon: Icon(Icons.menu_book),
-            label: 'Resep',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.inventory_2_outlined),
-            selectedIcon: Icon(Icons.inventory_2),
-            label: 'Bahan',
-          ),
-          NavigationDestination(
-            icon: Icon(Icons.settings_outlined),
-            selectedIcon: Icon(Icons.settings),
-            label: 'Pengaturan',
-          ),
-        ],
       ),
     );
   }

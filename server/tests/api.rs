@@ -369,6 +369,9 @@ async fn update_harga_massal_dan_dashboard(pool: MySqlPool) {
     assert_eq!(d["jumlah_tipis"], 0);
     assert_eq!(d["perlu_perhatian"], json!([]));
     assert_eq!(d["bahan_naik"], json!([]));
+    assert_eq!(d["target_margin_persen"], 40.0);
+    assert_eq!(d["margin_rata_rata_persen"], 40.33);
+    assert_eq!(d["contoh_margin"], json!([40.33]));
 
     // Tes simulasi 7.8, tapi sungguhan: mentega 80.000 → 100.000, telur tetap
     let (status, h) = kirim(
@@ -394,6 +397,10 @@ async fn update_harga_massal_dan_dashboard(pool: MySqlPool) {
     assert_eq!(d["jumlah_tipis"], 1);
     assert_eq!(d["perlu_perhatian"][0]["nama"], "Nastar");
     assert_eq!(d["bahan_naik"][0]["nama"], "Mentega");
+    assert_eq!(d["bahan_naik"][0]["kategori"], "Lainnya");
+    assert_eq!(d["perlu_perhatian"][0]["margin_aktual_persen"], 36.23);
+    assert_eq!(d["perlu_perhatian"][0]["alasan"], "Mentega naik 25%");
+    assert_eq!(d["margin_rata_rata_persen"], 36.23);
     assert_eq!(d["bahan_naik"][0]["harga_lama"], 80_000);
     assert_eq!(d["bahan_naik"][0]["harga_baru"], 100_000);
     assert_eq!(d["bahan_naik"][0]["persen_naik"], 25.0);
@@ -425,4 +432,198 @@ async fn update_harga_massal_dan_dashboard(pool: MySqlPool) {
     .await;
     assert_eq!(h["jumlah_diubah"], 0);
     assert_eq!(h["resep"], json!([]));
+}
+
+#[sqlx::test]
+async fn bep_nastar_sesuai_contoh(pool: MySqlPool) {
+    let app = siapkan(pool).await;
+    let (_, resep_id) = isi_nastar(&app).await;
+    let uri = format!("/api/resep/{resep_id}/bep");
+
+    // Contoh 7.8: biaya tetap Rp1.500.000, harga jual Rp30.500, HPP Rp18.200
+    let (status, b) = kirim(&app, "GET", &format!("{uri}?biaya_tetap=1500000"), None).await;
+    assert_eq!(status, StatusCode::OK, "{b}");
+    assert_eq!(b["status"], "BALIK_MODAL");
+    assert_eq!(b["nama"], "Nastar");
+    assert_eq!(b["hasil_satuan"], "toples");
+    assert_eq!(b["hpp_per_porsi"], 18_200);
+    assert_eq!(b["kontribusi_per_porsi"], 12_300);
+    assert_eq!(b["porsi_per_bulan"], 122);
+    assert_eq!(b["omzet_per_bulan"], 3_721_000);
+    assert_eq!(b["hari_buka"], 26);
+    assert_eq!(b["porsi_per_hari"], 5);
+
+    // Tanpa parameter: biaya tetap dari pengaturan (default 0)
+    let (_, b) = kirim(&app, "GET", &uri, None).await;
+    assert_eq!(b["biaya_tetap_bulanan"], 0);
+    assert_eq!(b["porsi_per_bulan"], 0);
+
+    // Hari buka lain
+    let (_, b) = kirim(
+        &app,
+        "GET",
+        &format!("{uri}?biaya_tetap=1500000&hari_buka=30"),
+        None,
+    )
+    .await;
+    assert_eq!(b["porsi_per_hari"], 5); // 122 / 30 = 4,07 → 5
+
+    // Harga jual di bawah HPP: tidak akan balik modal
+    let (_, b) = kirim(
+        &app,
+        "GET",
+        &format!("{uri}?biaya_tetap=1500000&harga_jual=18000"),
+        None,
+    )
+    .await;
+    assert_eq!(b["status"], "TIDAK_BALIK_MODAL");
+    assert_eq!(b["kontribusi_per_porsi"], -200);
+    assert_eq!(b["porsi_per_bulan"], Value::Null);
+
+    // Isian salah
+    let (status, e) = kirim(&app, "GET", &format!("{uri}?hari_buka=0"), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+    let (status, _) = kirim(&app, "GET", &format!("{uri}?biaya_tetap=-5"), None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Belum ada harga jual
+    let (status, _) = kirim(
+        &app,
+        "PUT",
+        &format!("/api/resep/{resep_id}/harga-jual"),
+        Some(json!({ "harga_jual": null })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    let (_, b) = kirim(&app, "GET", &format!("{uri}?biaya_tetap=1500000"), None).await;
+    assert_eq!(b["status"], "BELUM_ADA_HARGA");
+    assert_eq!(b["porsi_per_bulan"], Value::Null);
+
+    let (status, _) = kirim(&app, "GET", "/api/resep/99999/bep", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test]
+async fn simulasi_tidak_mengubah_data(pool: MySqlPool) {
+    let app = siapkan(pool).await;
+    let (ids, resep_id) = isi_nastar(&app).await;
+
+    // Tes simulasi 7.8: mentega naik 25%
+    let uri = format!("/api/simulasi?bahan_id={}&persen=25", ids[1]);
+    let (status, s) = kirim(&app, "GET", &uri, None).await;
+    assert_eq!(status, StatusCode::OK, "{s}");
+    assert_eq!(s["bahan"]["nama"], "Mentega");
+    assert_eq!(s["persen"], 25.0);
+    assert_eq!(s["harga_baru"], 100_000);
+    assert_eq!(s["resep"][0]["resep_id"], resep_id);
+    assert_eq!(s["resep"][0]["kategori"], "Kue");
+    assert_eq!(s["resep"][0]["hpp_lama"], 18_200);
+    assert_eq!(s["resep"][0]["hpp_baru"], 19_450);
+    assert_eq!(s["resep"][0]["margin_lama"], 40.33);
+    assert_eq!(s["resep"][0]["margin_baru"], 36.23);
+    assert_eq!(s["resep"][0]["status_baru"], "TIPIS");
+
+    // Data asli tetap
+    let (_, b) = kirim(&app, "GET", &format!("/api/bahan/{}", ids[1]), None).await;
+    assert_eq!(b["harga_beli"], 80_000);
+    let (_, r) = kirim(&app, "GET", "/api/resep", None).await;
+    assert_eq!(r[0]["hpp_per_porsi"], 18_200);
+    assert_eq!(r[0]["status"], "AMAN");
+
+    // Turun 10%
+    let uri = format!("/api/simulasi?bahan_id={}&persen=-10", ids[1]);
+    let (_, s) = kirim(&app, "GET", &uri, None).await;
+    assert_eq!(s["harga_baru"], 72_000);
+    assert_eq!(s["resep"][0]["hpp_baru"], 17_700);
+
+    // Validasi
+    let uri = format!("/api/simulasi?bahan_id={}&persen=-100", ids[1]);
+    let (status, _) = kirim(&app, "GET", &uri, None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    let (status, _) = kirim(&app, "GET", "/api/simulasi?bahan_id=99999&persen=10", None).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, _) = kirim(&app, "GET", "/api/simulasi?persen=10", None).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[sqlx::test]
+async fn sub_resep_lewat_api(pool: MySqlPool) {
+    let app = siapkan(pool).await;
+    let nanas = tambah_bahan(&app, "Nanas", 20_000, 1.0, "kg").await;
+    let gula = tambah_bahan(&app, "Gula pasir", 16_000, 1.0, "kg").await;
+
+    // Selai buatan sendiri: hasil 500 g → bisa dipakai sebagai sub-resep
+    let (status, selai) = kirim(
+        &app,
+        "POST",
+        "/api/resep",
+        Some(json!({
+            "nama": "Selai nanas rumahan", "kategori": "Lainnya",
+            "hasil_jumlah": 500, "hasil_satuan": "g",
+            "item": [
+                { "bahan_id": nanas, "jumlah": 1, "satuan": "kg" },
+                { "bahan_id": gula, "jumlah": 250, "satuan": "g" }
+            ],
+            "biaya_lain": [ { "nama": "Gas", "nominal": 2000, "basis": "PER_BATCH" } ]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{selai}");
+    let selai_id = selai["id"].as_i64().unwrap();
+    // HPP batch = 20.000 + 4.000 + 2.000 = 26.000 → Rp52 / g
+
+    let (status, kue) = kirim(
+        &app,
+        "POST",
+        "/api/resep",
+        Some(json!({
+            "nama": "Kue selai", "kategori": "Kue",
+            "hasil_jumlah": 10, "hasil_satuan": "pcs", "harga_jual": 3000,
+            "item": [ { "sub_resep_id": selai_id, "jumlah": 200, "satuan": "g" } ],
+            "biaya_lain": []
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{kue}");
+    let kue_id = kue["id"].as_i64().unwrap();
+    let (_, h) = kirim(&app, "GET", &format!("/api/resep/{kue_id}/hpp"), None).await;
+    assert_eq!(h["hpp_batch"], 10_400, "{h}");
+    assert_eq!(h["hpp_per_porsi"], 1_040);
+
+    // Simulasi bahan sub-resep ikut berdampak ke resep pemakainya
+    let (_, s) = kirim(
+        &app,
+        "GET",
+        &format!("/api/simulasi?bahan_id={nanas}&persen=50"),
+        None,
+    )
+    .await;
+    let nama: Vec<_> = s["resep"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["nama"].as_str().unwrap())
+        .collect();
+    assert_eq!(nama, ["Kue selai", "Selai nanas rumahan"]);
+    // Selai: 36.000 / 500 g = Rp72/g → 200 g = 14.400 / 10 = 1.440
+    assert_eq!(s["resep"][0]["hpp_baru"], 1_440);
+
+    // Siklus ditolak: selai memakai kue selai
+    let (status, e) = kirim(
+        &app,
+        "PUT",
+        &format!("/api/resep/{selai_id}"),
+        Some(json!({
+            "nama": "Selai nanas rumahan", "kategori": "Lainnya",
+            "hasil_jumlah": 500, "hasil_satuan": "g",
+            "item": [
+                { "bahan_id": nanas, "jumlah": 1, "satuan": "kg" },
+                { "sub_resep_id": kue_id, "jumlah": 1, "satuan": "pcs" }
+            ],
+            "biaya_lain": []
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+    assert_eq!(e["pesan"], "Resep tidak boleh saling memakai");
 }

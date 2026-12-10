@@ -9,7 +9,7 @@ use crate::api::dto::{
     RiwayatHargaDto,
 };
 use crate::api::{HasilApi, IdPath, JsonMasuk, StateApp};
-use crate::db::{bahan, katalog, usaha};
+use crate::db::{bahan, katalog, resep, usaha};
 use crate::domain::simulasi::bandingkan_katalog;
 use crate::error::TakarError;
 
@@ -85,9 +85,10 @@ pub async fn harga_massal(
     let baru = katalog::muat_di(&mut tx, app.usaha_id).await?;
     tx.commit().await?;
 
+    let kategori = resep::peta_kategori(&app.pool, app.usaha_id).await?;
     let resep = bandingkan_katalog(&lama, &baru, target)?
         .iter()
-        .map(DampakResepDto::try_from)
+        .map(|d| DampakResepDto::dari(d, &kategori))
         .collect::<Result<_, _>>()?;
     Ok(Json(HasilHargaMassalDto {
         jumlah_diubah,

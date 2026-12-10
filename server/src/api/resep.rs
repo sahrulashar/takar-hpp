@@ -8,8 +8,9 @@ use rust_decimal::Decimal;
 use crate::api::dto::{angka, InputResepDto, ResepDto, RingkasanResepDto};
 use crate::api::{HasilApi, IdPath, JsonMasuk, StateApp};
 use crate::db::{katalog, resep, usaha};
-use crate::domain::angka::ke_rupiah;
-use crate::domain::status::{status_resep, StatusMargin};
+use crate::domain::angka::{ke_persen, ke_rupiah};
+use crate::domain::harga::{analisis_harga, validasi_margin};
+use crate::domain::status::{status_dari_margin, StatusMargin};
 use crate::error::{Hasil, TakarError};
 
 /// GET /api/resep: daftar resep beserta HPP per porsi & status margin (jual langsung).
@@ -24,16 +25,22 @@ pub(crate) async fn ringkasan_semua(app: &StateApp) -> Hasil<Vec<RingkasanResepD
     let target = usaha::ambil_pengaturan(&app.pool, app.usaha_id)
         .await?
         .target_margin_persen;
+    validasi_margin(target)?;
 
     let mut hasil = Vec::with_capacity(semua.len());
     for r in semua {
-        let (hpp_per_porsi, status, galat) = match katalog.hitung_hpp(r.id) {
+        let (hpp_per_porsi, status, margin, galat) = match katalog.hitung_hpp(r.id) {
             Ok(rincian) => {
-                let harga = r.harga_jual.map(Decimal::from);
-                let status = status_resep(harga, rincian.hpp_per_porsi, Decimal::ZERO, target)?;
-                (Some(ke_rupiah(rincian.hpp_per_porsi)?), status, None)
+                let hpp = rincian.hpp_per_porsi;
+                let margin = r
+                    .harga_jual
+                    .map(|h| analisis_harga(Decimal::from(h), hpp, Decimal::ZERO))
+                    .transpose()?
+                    .map(|a| a.margin_aktual_persen);
+                let status = status_dari_margin(margin, target);
+                (Some(ke_rupiah(hpp)?), status, margin.map(ke_persen), None)
             }
-            Err(e) => (None, StatusMargin::BelumAdaHarga, Some(e.pesan)),
+            Err(e) => (None, StatusMargin::BelumAdaHarga, None, Some(e.pesan)),
         };
         hasil.push(RingkasanResepDto {
             id: r.id,
@@ -44,6 +51,7 @@ pub(crate) async fn ringkasan_semua(app: &StateApp) -> Hasil<Vec<RingkasanResepD
             harga_jual: r.harga_jual,
             hpp_per_porsi,
             status,
+            margin_aktual_persen: margin,
             galat,
         });
     }

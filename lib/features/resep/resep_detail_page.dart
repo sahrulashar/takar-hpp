@@ -81,6 +81,11 @@ class ResepDetailPage extends ConsumerWidget {
               icon: const Icon(Icons.share_outlined),
             ),
             IconButton(
+              tooltip: 'Hitung balik modal',
+              onPressed: () => context.push('/balik-modal?resep=$id'),
+              icon: const Icon(Icons.flag_outlined),
+            ),
+            IconButton(
               tooltip: 'Ubah resep',
               onPressed: () => context.push('/resep/$id/ubah'),
               icon: const Icon(Icons.edit_outlined),

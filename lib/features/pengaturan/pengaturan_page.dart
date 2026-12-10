@@ -2,6 +2,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/desain.dart';
 import '../../core/format_angka.dart';
 import '../../core/input_angka.dart';
 import '../../core/model.dart';
@@ -18,6 +19,7 @@ class PengaturanPage extends ConsumerStatefulWidget {
 
 class _PengaturanPageState extends ConsumerState<PengaturanPage> {
   final _nama = TextEditingController();
+  final _biayaTetap = TextEditingController();
   double _margin = 40;
   int _pembulatan = 500;
   Pengaturan? _asal;
@@ -26,6 +28,7 @@ class _PengaturanPageState extends ConsumerState<PengaturanPage> {
   @override
   void dispose() {
     _nama.dispose();
+    _biayaTetap.dispose();
     super.dispose();
   }
 
@@ -35,12 +38,18 @@ class _PengaturanPageState extends ConsumerState<PengaturanPage> {
     _nama.text = p.namaUsaha;
     _margin = p.targetMarginPersen.clamp(10, 70).roundToDouble();
     _pembulatan = p.pembulatan;
+    _biayaTetap.text = p.biayaTetapBulanan == 0
+        ? ''
+        : formatJumlah(p.biayaTetapBulanan);
   }
+
+  int get _biayaTetapIsian => parseRupiah(_biayaTetap.text) ?? 0;
 
   bool _berubah(Pengaturan p) =>
       _nama.text.trim() != p.namaUsaha ||
       _margin != p.targetMarginPersen ||
-      _pembulatan != p.pembulatan;
+      _pembulatan != p.pembulatan ||
+      _biayaTetapIsian != p.biayaTetapBulanan;
 
   Future<void> _simpan(Pengaturan p) async {
     if (_nama.text.trim().isEmpty) {
@@ -57,6 +66,7 @@ class _PengaturanPageState extends ConsumerState<PengaturanPage> {
               namaUsaha: _nama.text.trim(),
               targetMarginPersen: _margin,
               pembulatan: _pembulatan,
+              biayaTetapBulanan: _biayaTetapIsian,
             ),
           );
       ref.invalidate(pengaturanProvider);
@@ -92,7 +102,7 @@ class _PengaturanPageState extends ConsumerState<PengaturanPage> {
       color: tema.colorScheme.onSurfaceVariant,
     );
     return ListView(
-      padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
+      padding: EdgeInsets.fromLTRB(16, 4, 16, 32 + ruangBawah(context)),
       children: [
         TextField(
           controller: _nama,
@@ -138,6 +148,24 @@ class _PengaturanPageState extends ConsumerState<PengaturanPage> {
           ],
           selected: {_pembulatan},
           onSelectionChanged: (s) => setState(() => _pembulatan = s.first),
+        ),
+        const JudulBagian('Biaya tetap bulanan'),
+        TextField(
+          controller: _biayaTetap,
+          keyboardType: TextInputType.number,
+          inputFormatters: [RupiahInputFormatter()],
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(
+            labelText: 'Biaya tetap per bulan',
+            prefixText: 'Rp ',
+            hintText: '0',
+          ),
+        ),
+        const SizedBox(height: 6),
+        Text(
+          'Sewa, gaji, listrik, dan biaya lain yang tetap keluar walau tidak '
+          'ada penjualan. Dipakai untuk menghitung balik modal.',
+          style: abu,
         ),
         const SizedBox(height: 16),
         FilledButton(

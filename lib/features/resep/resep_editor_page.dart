@@ -321,6 +321,36 @@ class _EditorState extends ConsumerState<_Editor> {
     _berubah();
   }
 
+  /// Pakai resep lain sebagai bahan (sub-resep), mis. selai buatan sendiri.
+  Future<void> _pilihSubResep() async {
+    FocusScope.of(context).unfocus();
+    final dipakai = {for (final b in _baris) b.subResepId};
+    final pilih = await showModalBottomSheet<RingkasanResep>(
+      context: context,
+      isScrollControlled: true,
+      showDragHandle: true,
+      builder: (_) => _PilihSubResep(
+        referensi: widget.referensi,
+        dipakai: dipakai,
+        resepIni: widget.awal?.id,
+      ),
+    );
+    if (pilih == null || !mounted) return;
+    final acuan = widget.referensi.cariSatuan(pilih.hasilSatuan)!;
+    final satuan = acuan.dimensi == 'jumlah' ? acuan.kode : acuan.satuanDasar;
+    final baris = _Baris(
+      subResepId: pilih.id,
+      nama: pilih.nama,
+      satuanAcuan: acuan.kode,
+      satuan: satuan,
+    );
+    setState(() => _tambahBaris(baris));
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => baris.fokus.requestFocus(),
+    );
+    _berubah();
+  }
+
   void _hapusBaris(_Baris b) {
     setState(() => _baris.remove(b));
     b.dispose();
@@ -516,6 +546,14 @@ class _EditorState extends ConsumerState<_Editor> {
               },
               onHapus: () => _hapusBaris(b),
             ),
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton.icon(
+              onPressed: _pilihSubResep,
+              icon: const Icon(Icons.menu_book_outlined),
+              label: const Text('Pakai resep lain (sub-resep)'),
+            ),
+          ),
           JudulBagian(
             'Biaya lain',
             aksi: TextButton.icon(
@@ -935,6 +973,84 @@ class _PilihBahanState extends ConsumerState<_PilihBahan> {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// Pilih resep lain sebagai bahan. Hanya resep yang hasilnya bersatuan terukur
+/// (g, ml, pcs, dll.) yang bisa ditakar.
+class _PilihSubResep extends ConsumerWidget {
+  const _PilihSubResep({
+    required this.referensi,
+    required this.dipakai,
+    this.resepIni,
+  });
+
+  final Referensi referensi;
+  final Set<int?> dipakai;
+  final int? resepIni;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final tema = Theme.of(context);
+    final daftar = ref.watch(daftarResepProvider);
+    return DraggableScrollableSheet(
+      expand: false,
+      initialChildSize: 0.6,
+      maxChildSize: 0.95,
+      builder: (context, gulir) => switch (daftar) {
+        AsyncError(:final error) => TampilanGalat(
+          galat: error,
+          onCoba: () => ref.invalidate(daftarResepProvider),
+        ),
+        AsyncData(:final value) => ListView(
+          controller: gulir,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 0, 16, 8),
+              child: Text(
+                'Contoh: selai atau saus buatan sendiri yang dipakai di '
+                'resep ini. Biayanya ikut dihitung dari resep itu.',
+                style: tema.textTheme.bodySmall?.copyWith(
+                  color: tema.colorScheme.onSurfaceVariant,
+                ),
+              ),
+            ),
+            for (final r in value)
+              if (r.id != resepIni)
+                Builder(
+                  builder: (context) {
+                    final terukur = referensi.cariSatuan(r.hasilSatuan) != null;
+                    final sudah = dipakai.contains(r.id);
+                    final hasil =
+                        '${formatJumlah(r.hasilJumlah)} ${r.hasilSatuan}';
+                    return ListTile(
+                      leading: const Icon(Icons.menu_book_outlined),
+                      title: Text(r.nama),
+                      subtitle: Text(
+                        terukur
+                            ? 'Hasil $hasil'
+                            : 'Hasil $hasil: ubah satuan hasilnya ke g, ml, '
+                                  'atau pcs supaya bisa ditakar',
+                      ),
+                      trailing: sudah ? const Icon(Icons.check) : null,
+                      enabled: terukur && !sudah,
+                      onTap: () => Navigator.pop(context, r),
+                    );
+                  },
+                ),
+            if (value.where((r) => r.id != resepIni).isEmpty)
+              const Padding(
+                padding: EdgeInsets.all(24),
+                child: Text(
+                  'Belum ada resep lain yang bisa dipakai.',
+                  textAlign: TextAlign.center,
+                ),
+              ),
+          ],
+        ),
+        _ => const Center(child: CircularProgressIndicator()),
+      },
     );
   }
 }

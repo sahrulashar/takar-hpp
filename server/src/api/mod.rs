@@ -5,6 +5,7 @@
 pub mod bahan;
 pub mod dashboard;
 pub mod dto;
+pub mod fase5;
 pub mod harga;
 pub mod kalkulasi;
 pub mod pengaturan;
@@ -62,6 +63,8 @@ pub fn router(state: StateApp) -> Router {
         .route("/resep/{id}/hpp", get(kalkulasi::hpp_resep))
         .route("/resep/{id}/harga", get(harga::harga_resep))
         .route("/resep/{id}/harga-jual", put(harga::simpan_harga_jual))
+        .route("/resep/{id}/bep", get(fase5::bep_resep))
+        .route("/simulasi", get(fase5::simulasi))
         .route("/hitung/hpp-draf", post(kalkulasi::hpp_draf));
 
     Router::new()

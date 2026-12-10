@@ -81,6 +81,25 @@ class TakarRepo {
             as Map<String, dynamic>,
       );
 
+  /// Hitung balik modal. Parameter kosong = pakai nilai tersimpan (pengaturan / resep).
+  Future<Bep> bep(int resepId, {int? biayaTetap, int? hariBuka}) async {
+    final q = <String, String>{
+      'biaya_tetap': ?biayaTetap?.toString(),
+      'hari_buka': ?hariBuka?.toString(),
+    };
+    final query = q.isEmpty ? '' : '?${Uri(queryParameters: q).query}';
+    return Bep.fromJson(
+      await _api.get('/resep/$resepId/bep$query') as Map<String, dynamic>,
+    );
+  }
+
+  /// Simulasi harga bahan naik/turun [persen]%. Tidak menyimpan apa pun.
+  Future<Simulasi> simulasi(int bahanId, double persen) async =>
+      Simulasi.fromJson(
+        await _api.get('/simulasi?bahan_id=$bahanId&persen=$persen')
+            as Map<String, dynamic>,
+      );
+
   Future<Dashboard> dashboard() async =>
       Dashboard.fromJson(await _api.get('/dashboard') as Map<String, dynamic>);
 
@@ -142,6 +161,18 @@ final hargaResepProvider = FutureProvider.family<HargaResep, int>(
   (ref, id) => ref.watch(repoProvider).hargaResep(id),
 );
 
+/// Kunci: (id resep, biaya tetap, hari buka).
+final bepProvider = FutureProvider.autoDispose.family<Bep, (int, int, int)>(
+  (ref, k) =>
+      ref.watch(repoProvider).bep(k.$1, biayaTetap: k.$2, hariBuka: k.$3),
+);
+
+/// Kunci: (id bahan, persen perubahan).
+final simulasiProvider = FutureProvider.autoDispose
+    .family<Simulasi, (int, double)>(
+      (ref, k) => ref.watch(repoProvider).simulasi(k.$1, k.$2),
+    );
+
 final dashboardProvider = FutureProvider<Dashboard>(
   (ref) => ref.watch(repoProvider).dashboard(),
 );
@@ -159,4 +190,6 @@ void segarkanData(WidgetRef ref) {
   ref.invalidate(hppResepProvider);
   ref.invalidate(hargaResepProvider);
   ref.invalidate(dashboardProvider);
+  ref.invalidate(bepProvider);
+  ref.invalidate(simulasiProvider);
 }

@@ -5,6 +5,8 @@
 
 use rust_decimal::prelude::ToPrimitive;
 use rust_decimal::Decimal;
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::db::bahan::{DataBahan, InputBahan, RiwayatHarga};
@@ -351,6 +353,8 @@ pub struct RingkasanResepDto {
     pub hpp_per_porsi: Option<i64>,
     /// "AMAN", "TIPIS", "RUGI", atau "BELUM_ADA_HARGA"
     pub status: StatusMargin,
+    /// Margin aktual jual langsung (komisi 0%). `None` jika belum ada harga jual.
+    pub margin_aktual_persen: Option<f64>,
     pub galat: Option<String>,
 }
 
@@ -484,6 +488,7 @@ pub struct InputHargaJualDto {
 pub struct BahanNaikDto {
     pub bahan_id: i64,
     pub nama: String,
+    pub kategori: String,
     /// Harga awal, disetarakan ke kemasan terbaru.
     pub harga_lama: i64,
     pub harga_baru: i64,
@@ -493,10 +498,11 @@ pub struct BahanNaikDto {
 }
 
 impl BahanNaikDto {
-    pub fn dari(bahan_id: i64, nama: &str, k: &Kenaikan) -> Hasil<Self> {
+    pub fn dari(bahan_id: i64, nama: &str, kategori: &str, k: &Kenaikan) -> Hasil<Self> {
         Ok(Self {
             bahan_id,
             nama: nama.to_string(),
+            kategori: kategori.to_string(),
             harga_lama: ke_rupiah(k.harga_lama)?,
             harga_baru: ke_rupiah(k.harga_baru)?,
             jumlah_beli: angka(k.jumlah_beli),
@@ -504,6 +510,16 @@ impl BahanNaikDto {
             persen_naik: ke_persen(k.persen),
         })
     }
+}
+
+/// Resep yang perlu perhatian beserta penyebab yang paling mungkin.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ResepPerhatianDto {
+    #[serde(flatten)]
+    pub resep: RingkasanResepDto,
+    /// Mis. "Mentega naik 25%": bahan yang naik terbanyak dan dipakai resep ini.
+    /// `None` jika tidak ada bahan resep ini yang naik.
+    pub alasan: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
@@ -515,8 +531,13 @@ pub struct DashboardDto {
     pub jumlah_tipis: usize,
     pub jumlah_rugi: usize,
     pub jumlah_belum_ada_harga: usize,
+    pub target_margin_persen: f64,
+    /// Rata-rata margin aktual resep yang sudah punya harga jual. `None` jika belum ada.
+    pub margin_rata_rata_persen: Option<f64>,
+    /// Margin beberapa resep (maks. 5, urut naik) untuk grafik batang kecil.
+    pub contoh_margin: Vec<f64>,
     /// Resep RUGI lalu TIPIS.
-    pub perlu_perhatian: Vec<RingkasanResepDto>,
+    pub perlu_perhatian: Vec<ResepPerhatianDto>,
     /// Bahan yang harganya naik dalam 7 hari terakhir, kenaikan terbesar dulu.
     pub bahan_naik: Vec<BahanNaikDto>,
 }
@@ -538,6 +559,7 @@ pub struct InputHargaMassalDto {
 pub struct DampakResepDto {
     pub resep_id: i64,
     pub nama: String,
+    pub kategori: String,
     pub hpp_lama: i64,
     pub hpp_baru: i64,
     pub margin_lama: Option<f64>,
@@ -546,12 +568,13 @@ pub struct DampakResepDto {
     pub status_baru: StatusMargin,
 }
 
-impl TryFrom<&DampakResep> for DampakResepDto {
-    type Error = TakarError;
-    fn try_from(d: &DampakResep) -> Hasil<Self> {
+impl DampakResepDto {
+    /// `kategori`: id resep → kategori (untuk ikon di layar).
+    pub fn dari(d: &DampakResep, kategori: &HashMap<i64, String>) -> Hasil<Self> {
         Ok(Self {
             resep_id: d.resep_id,
             nama: d.nama.clone(),
+            kategori: kategori.get(&d.resep_id).cloned().unwrap_or_default(),
             hpp_lama: ke_rupiah(d.hpp_lama)?,
             hpp_baru: ke_rupiah(d.hpp_baru)?,
             margin_lama: d.margin_lama.map(ke_persen),
@@ -566,5 +589,68 @@ impl TryFrom<&DampakResep> for DampakResepDto {
 pub struct HasilHargaMassalDto {
     pub jumlah_diubah: usize,
     /// Resep yang HPP-nya berubah karena update ini, urut nama.
+    pub resep: Vec<DampakResepDto>,
+}
+
+// ---------- BEP (balik modal) ----------
+
+#[derive(Debug, Clone, Default, Serialize, Deserialize, PartialEq)]
+pub struct ParamBepDto {
+    /// Default: biaya tetap bulanan di pengaturan.
+    #[serde(default)]
+    pub biaya_tetap: Option<i64>,
+    /// Default: 26.
+    #[serde(default)]
+    pub hari_buka: Option<u32>,
+    /// Default: harga jual tersimpan resep.
+    #[serde(default)]
+    pub harga_jual: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "SCREAMING_SNAKE_CASE")]
+pub enum StatusBep {
+    BalikModal,
+    /// Harga jual ≤ HPP: "Tidak akan balik modal di harga ini".
+    TidakBalikModal,
+    /// Resep belum punya harga jual.
+    BelumAdaHarga,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BepDto {
+    pub resep_id: i64,
+    pub nama: String,
+    pub kategori: String,
+    pub hasil_satuan: String,
+    pub hpp_per_porsi: i64,
+    pub harga_jual: Option<i64>,
+    pub biaya_tetap_bulanan: i64,
+    pub hari_buka: u32,
+    pub status: StatusBep,
+    /// `harga_jual − hpp_per_porsi`, dibulatkan ke rupiah. `None` jika belum ada harga.
+    pub kontribusi_per_porsi: Option<i64>,
+    /// Hanya terisi jika status BALIK_MODAL.
+    pub porsi_per_bulan: Option<i64>,
+    pub porsi_per_hari: Option<i64>,
+    pub omzet_per_bulan: Option<i64>,
+}
+
+// ---------- Simulasi ----------
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ParamSimulasiDto {
+    pub bahan_id: i64,
+    /// Mis. 20 = naik 20%, -10 = turun 10%.
+    pub persen: f64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct SimulasiDto {
+    pub bahan: BahanDto,
+    pub persen: f64,
+    /// Harga beli setelah perubahan (untuk `jumlah_beli` yang sama), dibulatkan ke rupiah.
+    pub harga_baru: i64,
+    /// Resep yang memakai bahan ini (langsung / lewat sub-resep), urut nama.
     pub resep: Vec<DampakResepDto>,
 }

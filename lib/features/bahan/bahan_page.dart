@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/desain.dart';
 import '../../core/format_angka.dart';
 import '../../core/model.dart';
 import '../../core/takar_repo.dart';
@@ -45,10 +46,14 @@ class _BahanPageState extends ConsumerState<BahanPage> {
             ),
         ],
       ),
-      floatingActionButton: FloatingActionButton.extended(
-        onPressed: () => context.push('/bahan/baru'),
-        icon: const Icon(Icons.add),
-        label: const Text('Tambah bahan'),
+      // Naik di atas navigasi bawah melayang.
+      floatingActionButton: Padding(
+        padding: EdgeInsets.only(bottom: ruangBawah(context)),
+        child: FloatingActionButton.extended(
+          onPressed: () => context.push('/bahan/baru'),
+          icon: const Icon(Icons.add),
+          label: const Text('Tambah bahan'),
+        ),
       ),
       body: switch (bahan) {
         AsyncData(:final value) when value.isEmpty => ListView(
@@ -125,7 +130,7 @@ class _BahanPageState extends ConsumerState<BahanPage> {
               ),
             ),
           SliverPadding(
-            padding: const EdgeInsets.fromLTRB(12, 4, 12, 96),
+            padding: EdgeInsets.fromLTRB(12, 4, 12, 96 + ruangBawah(context)),
             sliver: SliverList.builder(
               itemCount: tampil.length,
               itemBuilder: (context, i) => _KartuBahan(tampil[i]),
