@@ -1,3 +1,4 @@
+import '../akun/pro_page.dart';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
@@ -79,6 +80,11 @@ class ResepDetailPage extends ConsumerWidget {
               tooltip: 'Bagikan ke WhatsApp',
               onPressed: hpp.hasValue ? () => _bagikan(context, ref) : null,
               icon: const Icon(Icons.share_outlined),
+            ),
+            IconButton(
+              tooltip: 'Ekspor PDF',
+              onPressed: () => eksporPdf(context, ref, id, r.nama),
+              icon: const Icon(Icons.picture_as_pdf_outlined),
             ),
             IconButton(
               tooltip: 'Hitung balik modal',

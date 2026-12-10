@@ -1,6 +1,10 @@
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../core/sesi.dart';
+import '../features/akun/masuk_page.dart';
+import '../features/akun/pro_page.dart';
 import '../features/analisis/balik_modal_page.dart';
 import '../features/analisis/simulasi_page.dart';
 import '../features/bahan/bahan_form_page.dart';
@@ -23,15 +27,33 @@ int? _idQuery(GoRouterState state, String nama) =>
     int.tryParse(state.uri.queryParameters[nama] ?? '');
 
 /// Alamat layar:
+/// - `/masuk` masuk/daftar (semua layar lain butuh login), `/pro` paket Pro
 /// - `/` cek server & onboarding, `/onboarding`
 /// - `/beranda` (dashboard), `/pengaturan`
 /// - `/resep`, `/resep/baru`, `/resep/:id`, `/resep/:id/ubah`
 /// - `/bahan`, `/bahan/baru`, `/bahan/harga-pasar`, `/bahan/:id`
 /// - `/balik-modal?resep=ID`, `/simulasi?bahan=ID`
-final router = GoRouter(
-  navigatorKey: _kunciAkar,
-  initialLocation: '/',
-  routes: [
+final routerProvider = Provider<GoRouter>((ref) {
+  // Router dibuat sekali; perubahan login hanya memicu redirect ulang.
+  final sudahMasuk = ValueNotifier<bool>(ref.read(sesiProvider) != null);
+  ref.listen(sesiProvider, (_, token) => sudahMasuk.value = token != null);
+  ref.onDispose(sudahMasuk.dispose);
+  return GoRouter(
+    navigatorKey: _kunciAkar,
+    initialLocation: '/',
+    refreshListenable: sudahMasuk,
+    redirect: (_, state) {
+      final diMasuk = state.matchedLocation == '/masuk';
+      if (!sudahMasuk.value) return diMasuk ? null : '/masuk';
+      return diMasuk ? '/' : null;
+    },
+    routes: _rute,
+  );
+});
+
+final _rute = <RouteBase>[
+    GoRoute(path: '/masuk', builder: (_, _) => const MasukPage()),
+    GoRoute(path: '/pro', builder: (_, _) => const ProPage()),
     GoRoute(path: '/', builder: (_, _) => const MulaiPage()),
     GoRoute(path: '/onboarding', builder: (_, _) => const OnboardingPage()),
     GoRoute(
@@ -112,8 +134,7 @@ final router = GoRouter(
         ),
       ],
     ),
-  ],
-);
+];
 
 /// Kerangka dengan navigasi bawah melayang (design/layar/02-beranda.html):
 /// Beranda, Resep, tombol tambah, Bahan, Lainnya (pengaturan).

@@ -4,6 +4,7 @@
 
 pub mod bahan;
 pub mod cadangan;
+pub mod akun;
 pub mod channel;
 pub mod katalog;
 pub mod resep;

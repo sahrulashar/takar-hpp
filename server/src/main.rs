@@ -1,38 +1,107 @@
 //! Menjalankan server Takar.
 //!
-//! Konfigurasi dibaca dari environment / file `.env`:
-//! - `DATABASE_URL`  mis. `mysql://takar:PASSWORD@127.0.0.1:3306/takar`
-//! - `TAKAR_ALAMAT`  alamat server, default `127.0.0.1:8080`
+//! Konfigurasi dibaca dari environment / file `.env` (lihat `.env.example`):
+//! - `DATABASE_URL`       mis. `mysql://takar:PASSWORD@127.0.0.1:3306/takar`
+//! - `TAKAR_ALAMAT`       alamat server, default `127.0.0.1:8080`
+//! - `TAKAR_PROXY`        `1` jika di belakang reverse proxy (Caddy) yang mengisi X-Forwarded-For
+//! - `TAKAR_PLAY_PAKET`   applicationId Android, mis. `id.takar.takar`
+//! - `TAKAR_PLAY_KUNCI`   path berkas JSON service account Google Play
+//! - `TAKAR_PRODUK_PRO`   id produk langganan Pro, dipisah koma, mis. `takar_pro`
+//!
+//! Perintah admin (dijalankan di server, tidak ada lewat API):
+//! - `takar_server pro <email> <hari>`         beri Pro manual (0 = cabut)
+//! - `takar_server tautkan <email> <usaha_id>` pindahkan data usaha lama ke akun
 
-use takar_server::api::{router, StateApp};
+use std::net::SocketAddr;
+use std::sync::Arc;
+
+use takar_server::api::{router, Konfigurasi, StateApp};
 use takar_server::db;
+use takar_server::play::GooglePlay;
 use tracing_subscriber::EnvFilter;
 
+type Galat = Box<dyn std::error::Error>;
+
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+async fn main() -> Result<(), Galat> {
     dotenvy::dotenv().ok();
     tracing_subscriber::fmt()
         .with_env_filter(
             EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info,sqlx=warn")),
         )
         .init();
+    #[allow(deprecated)]
+    rustls::crypto::ring::default_provider()
+        .install_default()
+        .map_err(|_| "gagal memasang penyedia kripto TLS")?;
 
     let url = std::env::var("DATABASE_URL")
         .map_err(|_| "DATABASE_URL belum diatur. Salin server/.env.example menjadi server/.env")?;
-    let alamat = std::env::var("TAKAR_ALAMAT").unwrap_or_else(|_| "127.0.0.1:8080".into());
-
     let pool = db::sambung(&url).await?;
     db::migrasi(&pool).await?;
-    let usaha_id = db::usaha::pastikan_ada(&pool).await?;
 
-    let app = router(StateApp { pool, usaha_id });
+    let argumen: Vec<String> = std::env::args().skip(1).collect();
+    if !argumen.is_empty() {
+        return perintah(&pool, &argumen).await;
+    }
+
+    let env = |k: &str| std::env::var(k).ok().filter(|v| !v.trim().is_empty());
+    let konfigurasi = Konfigurasi {
+        di_belakang_proxy: env("TAKAR_PROXY").is_some_and(|v| v == "1"),
+        produk_pro: env("TAKAR_PRODUK_PRO")
+            .unwrap_or_default()
+            .split(',')
+            .map(|s| s.trim().to_string())
+            .filter(|s| !s.is_empty())
+            .collect(),
+    };
+    let mut state = StateApp::new(pool, konfigurasi);
+    match (env("TAKAR_PLAY_PAKET"), env("TAKAR_PLAY_KUNCI")) {
+        (Some(paket), Some(berkas)) => {
+            let kunci = std::fs::read_to_string(&berkas)
+                .map_err(|e| format!("tidak bisa membaca TAKAR_PLAY_KUNCI: {e}"))?;
+            state.play = Some(Arc::new(GooglePlay::baru(&paket, &kunci)?));
+            if state.konfigurasi.produk_pro.is_empty() {
+                return Err("TAKAR_PRODUK_PRO wajib diisi jika Google Play aktif".into());
+            }
+            tracing::info!("Pembayaran Google Play aktif untuk {paket}");
+        }
+        _ => tracing::warn!("Pembayaran Google Play belum diatur (Pro hanya lewat perintah admin)"),
+    }
+
+    let alamat = env("TAKAR_ALAMAT").unwrap_or_else(|| "127.0.0.1:8080".into());
     let listener = tokio::net::TcpListener::bind(&alamat).await?;
-    tracing::info!("Server Takar jalan di http://{alamat} (usaha #{usaha_id})");
-    axum::serve(listener, app)
-        .with_graceful_shutdown(async {
-            tokio::signal::ctrl_c().await.ok();
-            tracing::info!("Server berhenti");
-        })
-        .await?;
+    tracing::info!("Server Takar jalan di http://{alamat}");
+    axum::serve(
+        listener,
+        router(state).into_make_service_with_connect_info::<SocketAddr>(),
+    )
+    .with_graceful_shutdown(async {
+        tokio::signal::ctrl_c().await.ok();
+        tracing::info!("Server berhenti");
+    })
+    .await?;
+    Ok(())
+}
+
+async fn perintah(pool: &sqlx::MySqlPool, argumen: &[String]) -> Result<(), Galat> {
+    let pakai = "Perintah: `pro <email> <hari>` atau `tautkan <email> <usaha_id>`";
+    match argumen {
+        [p, email, hari] if p == "pro" => {
+            let hari: i64 = hari.parse().map_err(|_| "jumlah hari harus angka")?;
+            db::akun::beri_pro(pool, &email.trim().to_lowercase(), hari)
+                .await
+                .map_err(|e| e.pesan)?;
+            println!("Pro untuk {email}: {}", if hari > 0 { format!("+{hari} hari") } else { "dicabut".into() });
+        }
+        [p, email, usaha] if p == "tautkan" => {
+            let usaha: i64 = usaha.parse().map_err(|_| "usaha_id harus angka")?;
+            db::akun::tautkan_usaha(pool, &email.trim().to_lowercase(), usaha)
+                .await
+                .map_err(|e| e.pesan)?;
+            println!("Usaha #{usaha} sekarang milik {email}");
+        }
+        _ => return Err(pakai.into()),
+    }
     Ok(())
 }

@@ -1,0 +1,18 @@
+# HTTPS otomatis (Let's Encrypt) untuk domain di TAKAR_DOMAIN.
+{$TAKAR_DOMAIN} {
+	encode gzip
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		-Server
+	}
+	# Hanya /api yang diteruskan ke server Takar.
+	handle /api/* {
+		# Ganti X-Forwarded-For dengan IP asli pengirim supaya tidak bisa dipalsukan.
+		reverse_proxy takar:8080 {
+			header_up X-Forwarded-For {remote_host}
+		}
+	}
+	handle {
+		respond 404
+	}
+}

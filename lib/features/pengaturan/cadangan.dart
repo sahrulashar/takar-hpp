@@ -1,3 +1,4 @@
+import '../akun/pro_page.dart';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -125,7 +126,9 @@ Future<void> pulihkanCadangan(BuildContext context, WidgetRef ref) async {
       );
     }
   } catch (e) {
-    if (context.mounted) tampilkanPesan(context, pesanGalat(e), galat: true);
+    if (!context.mounted) return;
+    if (galatKhususPro(e)) return tawarkanPro(context, pesanGalat(e));
+    tampilkanPesan(context, pesanGalat(e), galat: true);
   }
 }
 
@@ -263,11 +266,12 @@ class _DialogAlamatState extends State<_DialogAlamat> {
           decoration: const InputDecoration(
             labelText: 'Alamat',
             hintText: 'mis. 192.168.1.5:8080',
-            helperText: 'Alamat PC yang menjalankan server Takar.',
+            helperText: 'Alamat PC (jaringan sendiri) atau server https.',
             helperMaxLines: 2,
           ),
           validator: (v) => rapikanAlamat(v ?? '') == null
-              ? 'Isi alamat seperti 192.168.1.5:8080'
+              ? 'Isi alamat seperti 192.168.1.5:8080, atau https://... '
+                    'untuk server di internet'
               : null,
         ),
       ),

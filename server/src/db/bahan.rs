@@ -264,15 +264,37 @@ pub async fn hapus(pool: &MySqlPool, usaha_id: i64, id: i64) -> Hasil<()> {
 
 /// Riwayat harga sebuah bahan, terbaru dulu.
 pub async fn riwayat(pool: &MySqlPool, usaha_id: i64, id: i64) -> Hasil<Vec<RiwayatHarga>> {
+    riwayat_terbatas(pool, usaha_id, id, None).await
+}
+
+/// Riwayat harga; dengan `hari`, hanya `hari` terakhir (harga terbaru selalu ikut).
+pub async fn riwayat_terbatas(
+    pool: &MySqlPool,
+    usaha_id: i64,
+    id: i64,
+    hari: Option<i64>,
+) -> Hasil<Vec<RiwayatHarga>> {
     ambil(pool, usaha_id, id).await?;
-    Ok(sqlx::query_as(
-        "SELECT id, harga_beli, jumlah_beli, satuan_beli, \
-         DATE_FORMAT(tanggal, '%Y-%m-%dT%H:%i:%sZ') AS tanggal \
-         FROM riwayat_harga WHERE bahan_id = ? ORDER BY tanggal DESC, id DESC",
-    )
-    .bind(id)
-    .fetch_all(pool)
-    .await?)
+    macro_rules! kolom {
+        () => {
+            "SELECT id, harga_beli, jumlah_beli, satuan_beli, \
+             DATE_FORMAT(tanggal, '%Y-%m-%dT%H:%i:%sZ') AS tanggal \
+             FROM riwayat_harga WHERE bahan_id = ? "
+        };
+    }
+    let q = match hari {
+        None => sqlx::query_as(concat!(kolom!(), "ORDER BY tanggal DESC, id DESC")).bind(id),
+        Some(h) => sqlx::query_as(concat!(
+            kolom!(),
+            "AND (tanggal >= UTC_TIMESTAMP() - INTERVAL ? DAY OR id = (SELECT id FROM riwayat_harga \
+             WHERE bahan_id = ? ORDER BY tanggal DESC, id DESC LIMIT 1)) \
+             ORDER BY tanggal DESC, id DESC"
+        ))
+        .bind(id)
+        .bind(h)
+        .bind(id),
+    };
+    Ok(q.fetch_all(pool).await?)
 }
 
 /// Satu baris riwayat harga beserta nama bahannya (untuk tren di dashboard).

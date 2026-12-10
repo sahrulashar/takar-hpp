@@ -2,3 +2,7 @@
 # Berisi password database: jangan pernah di-commit
 .env
 /db/setup_dev.sql
+# Rahasia produksi: password & kunci service account Google Play
+/deploy/.env
+/deploy/rahasia/
+*.json.key

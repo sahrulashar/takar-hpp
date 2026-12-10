@@ -2,6 +2,7 @@
 //!
 //! Error selalu dikirim sebagai `{"kode": "...", "pesan": "..."}` dengan status HTTP yang sesuai.
 
+pub mod akun;
 pub mod bahan;
 pub mod cadangan;
 pub mod dashboard;
@@ -9,6 +10,8 @@ pub mod dto;
 pub mod fase5;
 pub mod harga;
 pub mod kalkulasi;
+pub mod kartu_pdf;
+pub mod langganan;
 pub mod pengaturan;
 pub mod referensi;
 pub mod resep;
@@ -19,18 +22,62 @@ use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
+use std::sync::Arc;
+use std::time::Duration;
+
 use sqlx::mysql::MySqlPool;
+use axum::http::{header, HeaderValue};
+use tokio::sync::Semaphore;
+use tower_http::set_header::SetResponseHeaderLayer;
+use tower_http::timeout::TimeoutLayer;
 
 use crate::error::{KodeError, TakarError};
+use crate::keamanan::PembatasPercobaan;
+use crate::play::PemeriksaPlay;
+
+pub use akun::Sesi;
+
+/// Pengaturan server yang dibaca saat mulai (lihat `main.rs`).
+#[derive(Debug, Clone, Default)]
+pub struct Konfigurasi {
+    /// Server di belakang reverse proxy tepercaya (Caddy): IP diambil dari X-Forwarded-For.
+    pub di_belakang_proxy: bool,
+    /// Id produk langganan Google Play yang memberi Pro.
+    pub produk_pro: Vec<String>,
+}
 
 #[derive(Clone)]
 pub struct StateApp {
     pub pool: MySqlPool,
-    /// Usaha yang sedang dipakai. Nanti diganti hasil login.
-    pub usaha_id: i64,
+    pub konfigurasi: Arc<Konfigurasi>,
+    /// Percobaan gagal per email/akun: 10 per 15 menit.
+    pub pembatas: Arc<PembatasPercobaan>,
+    /// Percobaan per alamat IP: 30 per 15 menit.
+    pub pembatas_ip: Arc<PembatasPercobaan>,
+    /// Batas Argon2 yang berjalan bersamaan.
+    pub antrean_hash: Arc<Semaphore>,
+    /// Pemeriksa pembelian Google Play. `None` = pembayaran belum dikonfigurasi.
+    pub play: Option<Arc<dyn PemeriksaPlay>>,
+}
+
+impl StateApp {
+    pub fn new(pool: MySqlPool, konfigurasi: Konfigurasi) -> Self {
+        let jendela = Duration::from_secs(15 * 60);
+        Self {
+            pool,
+            konfigurasi: Arc::new(konfigurasi),
+            pembatas: Arc::new(PembatasPercobaan::new(10, jendela)),
+            pembatas_ip: Arc::new(PembatasPercobaan::new(30, jendela)),
+            antrean_hash: Arc::new(Semaphore::new(4)),
+            play: None,
+        }
+    }
 }
 
 pub type HasilApi<T> = Result<Json<T>, TakarError>;
+
+/// Ukuran body maksimal untuk permintaan biasa (1 MB).
+const BATAS_BODY: usize = 1024 * 1024;
 
 /// Ukuran maksimal berkas cadangan yang diterima (20 MB).
 const BATAS_CADANGAN: usize = 20 * 1024 * 1024;
@@ -38,6 +85,13 @@ const BATAS_CADANGAN: usize = 20 * 1024 * 1024;
 pub fn router(state: StateApp) -> Router {
     let api = Router::new()
         .route("/kesehatan", get(referensi::kesehatan))
+        .route("/akun", get(akun::info))
+        .route("/akun/daftar", post(akun::daftar))
+        .route("/akun/masuk", post(akun::masuk))
+        .route("/akun/keluar", post(akun::keluar))
+        .route("/akun/sandi", put(akun::ganti_sandi))
+        .route("/akun/hapus", post(akun::hapus))
+        .route("/langganan/google", post(langganan::google))
         .route("/dashboard", get(dashboard::dashboard))
         .route("/referensi", get(referensi::referensi))
         .route(
@@ -68,6 +122,7 @@ pub fn router(state: StateApp) -> Router {
         .route("/resep/{id}/harga", get(harga::harga_resep))
         .route("/resep/{id}/harga-jual", put(harga::simpan_harga_jual))
         .route("/resep/{id}/bep", get(fase5::bep_resep))
+        .route("/resep/{id}/pdf", get(kartu_pdf::kartu))
         .route("/simulasi", get(fase5::simulasi))
         .route("/hitung/hpp-draf", post(kalkulasi::hpp_draf))
         .route(
@@ -80,6 +135,28 @@ pub fn router(state: StateApp) -> Router {
     Router::new()
         .nest("/api", api)
         .fallback(tidak_dikenal)
+        // Lapisan keamanan untuk semua respons.
+        .layer(DefaultBodyLimit::max(BATAS_BODY))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::X_CONTENT_TYPE_OPTIONS,
+            HeaderValue::from_static("nosniff"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static("no-store"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::X_FRAME_OPTIONS,
+            HeaderValue::from_static("DENY"),
+        ))
+        .layer(SetResponseHeaderLayer::overriding(
+            header::REFERRER_POLICY,
+            HeaderValue::from_static("no-referrer"),
+        ))
+        .layer(TimeoutLayer::with_status_code(
+            StatusCode::REQUEST_TIMEOUT,
+            Duration::from_secs(30),
+        ))
         .with_state(state)
 }
 
@@ -98,6 +175,15 @@ impl IntoResponse for TakarError {
             KodeError::TidakDitemukan => StatusCode::NOT_FOUND,
             KodeError::NamaSudahAda | KodeError::MasihDipakai => StatusCode::CONFLICT,
             KodeError::Database => StatusCode::INTERNAL_SERVER_ERROR,
+            KodeError::BelumMasuk | KodeError::MasukGagal => StatusCode::UNAUTHORIZED,
+            KodeError::EmailSudahTerdaftar | KodeError::PembelianSudahDipakai => {
+                StatusCode::CONFLICT
+            }
+            KodeError::TerlaluBanyak => StatusCode::TOO_MANY_REQUESTS,
+            KodeError::TerlaluBesar => StatusCode::PAYLOAD_TOO_LARGE,
+            KodeError::KhususPro => StatusCode::PAYMENT_REQUIRED,
+            KodeError::PembelianTidakSah => StatusCode::UNPROCESSABLE_ENTITY,
+            KodeError::PembayaranTidakTersedia => StatusCode::SERVICE_UNAVAILABLE,
         };
         (status, Json(self)).into_response()
     }
@@ -110,6 +196,9 @@ pub struct JsonMasuk<T>(pub T);
 
 impl From<JsonRejection> for TakarError {
     fn from(r: JsonRejection) -> Self {
+        if r.status() == StatusCode::PAYLOAD_TOO_LARGE {
+            return TakarError::new(KodeError::TerlaluBesar, "Data yang dikirim terlalu besar");
+        }
         TakarError::validasi(format!("Data yang dikirim tidak valid ({})", r.body_text()))
     }
 }

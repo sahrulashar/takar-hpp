@@ -137,3 +137,63 @@ powershell -ExecutionPolicy Bypass -File tool\buat_ikon.ps1
 dart run flutter_launcher_icons
 dart run flutter_native_splash:create
 ```
+
+## 8. Akun, paket gratis & Pro (Fase 7)
+
+Sejak Fase 7 semua data butuh login. Buka aplikasi → **Belum punya akun? Daftar gratis**.
+
+- Kata sandi disimpan sebagai hash Argon2id di server; token login disimpan di penyimpanan
+  aman HP (Android Keystore), tidak ikut backup Android.
+- Paket gratis: maksimal **5 resep**, riwayat harga **30 hari**. Pro: resep tanpa batas,
+  ekspor **kartu resep PDF**, riwayat harga lengkap. Batas ini dijaga di server.
+- Aplikasi hanya mau memakai `http://` ke alamat jaringan sendiri (127.0.0.1, 192.168.x,
+  10.x, nama `.lan`/`.local`). Server di internet wajib `https://`.
+
+### Memindahkan data lama ke akunmu
+
+Data sebelum Fase 7 ada di usaha #1. Setelah daftar di HP, jalankan di folder `server`:
+
+```powershell
+cargo run -- tautkan emailmu@contoh.com 1
+```
+
+Usaha kosong milik akun baru dihapus, lalu akunmu memakai data lama. Tarik ke bawah
+(refresh) di aplikasi.
+
+### Memberi / mencabut Pro manual (tanpa Google Play)
+
+```powershell
+cargo run -- pro emailmu@contoh.com 30
+```
+
+`0` hari = cabut Pro. Perintah ini hanya bisa dijalankan di server, tidak ada lewat API.
+
+### Langganan Google Play (saat aplikasi sudah di Play Store)
+
+1. Play Console → **Monetisasi → Langganan**: buat produk `takar_pro` (paket dasar bulanan).
+2. Google Cloud: buat **service account**, unduh kuncinya (JSON). Di Play Console →
+   **Pengguna & izin**, undang email service account itu dengan izin *Lihat data keuangan*
+   dan *Kelola pesanan & langganan*.
+3. Isi di `server/.env` (atau `server/deploy/.env` untuk VPS):
+   `TAKAR_PLAY_PAKET=id.takar.takar`, `TAKAR_PLAY_KUNCI=<path berkas JSON>`,
+   `TAKAR_PRODUK_PRO=takar_pro`. **Jangan commit berkas kunci itu.**
+4. Uji dengan akun *license tester* di Play Console (pembayaran tidak ditagih).
+
+Alur keamanannya: aplikasi membeli lewat Google Play dengan id tagihan acak milik akun,
+lalu mengirim token pembelian ke server. Server bertanya langsung ke Google, memastikan
+pembelian aktif, produknya benar, dan memang dibuat dari akun yang sama. Setelah itu baru
+Pro diberikan dan pembelian di-acknowledge. Satu pembelian tidak bisa dipakai akun lain.
+
+## 9. Server di VPS (Docker)
+
+Di `server/deploy/` ada `docker-compose.yml` (MySQL + server Takar + Caddy untuk HTTPS
+otomatis). Hanya Caddy yang membuka port 80/443; MySQL tidak bisa diakses dari internet.
+
+```powershell
+cd server/deploy
+copy .env.example .env   # isi domain & password acak yang panjang
+docker compose up -d --build
+```
+
+Arahkan DNS domain (mis. `api.usahamu.id`) ke IP VPS dulu supaya sertifikat HTTPS terbit.
+Di aplikasi: **Pengaturan → Alamat server** → `https://api.usahamu.id`.

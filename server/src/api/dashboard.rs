@@ -8,7 +8,7 @@ use rust_decimal::Decimal;
 
 use crate::api::dto::{BahanNaikDto, DashboardDto, ResepPerhatianDto};
 use crate::api::resep::ringkasan_semua;
-use crate::api::{HasilApi, StateApp};
+use crate::api::{HasilApi, StateApp, Sesi};
 use crate::db::{bahan, katalog, usaha};
 use crate::domain::angka::{dari_f64, ke_persen};
 use crate::domain::status::StatusMargin;
@@ -19,18 +19,18 @@ use crate::error::Hasil;
 pub const HARI_TREN: i64 = 7;
 
 /// GET /api/dashboard
-pub async fn dashboard(State(app): State<StateApp>) -> HasilApi<DashboardDto> {
-    let pengaturan = usaha::ambil_pengaturan(&app.pool, app.usaha_id).await?;
-    let resep = ringkasan_semua(&app).await?;
-    let jumlah_bahan = bahan::daftar(&app.pool, app.usaha_id).await?.len();
+pub async fn dashboard(State(app): State<StateApp>, sesi: Sesi) -> HasilApi<DashboardDto> {
+    let pengaturan = usaha::ambil_pengaturan(&app.pool, sesi.usaha_id).await?;
+    let resep = ringkasan_semua(&app, &sesi).await?;
+    let jumlah_bahan = bahan::daftar(&app.pool, sesi.usaha_id).await?.len();
     let hitung = |s: StatusMargin| resep.iter().filter(|r| r.status == s).count();
     let margin: Vec<f64> = resep
         .iter()
         .filter_map(|r| r.margin_aktual_persen)
         .collect();
 
-    let naik = bahan_naik(&app).await?;
-    let katalog = katalog::muat(&app.pool, app.usaha_id).await?;
+    let naik = bahan_naik(&app, &sesi).await?;
+    let katalog = katalog::muat(&app.pool, sesi.usaha_id).await?;
     // Urutan `naik` sudah dari kenaikan terbesar.
     let pemakai: Vec<(String, Decimal, Vec<i64>)> = naik
         .iter()
@@ -102,8 +102,8 @@ fn contoh(margin: &[f64], n: usize) -> Vec<f64> {
 }
 
 /// Bahan yang naik beserta persen kenaikannya, terbesar dulu.
-async fn bahan_naik(app: &StateApp) -> Hasil<Vec<(Decimal, BahanNaikDto)>> {
-    let riwayat = bahan::riwayat_usaha(&app.pool, app.usaha_id, HARI_TREN).await?;
+async fn bahan_naik(app: &StateApp, sesi: &Sesi) -> Hasil<Vec<(Decimal, BahanNaikDto)>> {
+    let riwayat = bahan::riwayat_usaha(&app.pool, sesi.usaha_id, HARI_TREN).await?;
     let mut per_bahan: BTreeMap<i64, (String, String, Vec<TitikHarga>)> = BTreeMap::new();
     for r in riwayat {
         let titik = TitikHarga {

@@ -399,6 +399,8 @@ pub async fn pulihkan(pool: &MySqlPool, usaha_id: i64, c: &Cadangan) -> Hasil<Ri
     if ada.is_none() {
         return Err(TakarError::tidak_ditemukan("Usaha tidak ditemukan"));
     }
+    let pro = crate::db::usaha::pro_aktif(&mut *conn, usaha_id, false).await?;
+    crate::domain::paket::cek_pulihkan(pro, rapi.resep.len())?;
 
     // Hapus data lama. Item resep dulu karena FK ke bahan/sub-resep tidak CASCADE.
     for sql in [

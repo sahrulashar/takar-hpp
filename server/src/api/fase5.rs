@@ -7,7 +7,7 @@ use rust_decimal::Decimal;
 use crate::api::dto::{
     BahanDto, BepDto, DampakResepDto, ParamBepDto, ParamSimulasiDto, SimulasiDto, StatusBep,
 };
-use crate::api::{HasilApi, IdPath, QueryMasuk, StateApp};
+use crate::api::{HasilApi, IdPath, QueryMasuk, StateApp, Sesi};
 use crate::db::{bahan, katalog, resep, usaha};
 use crate::domain::angka::{dari_f64, ke_persen, ke_rupiah};
 use crate::domain::bep::{hitung_bep, HasilBep, HARI_BUKA_DEFAULT};
@@ -18,13 +18,13 @@ use crate::error::TakarError;
 ///
 /// Semua parameter opsional. Tidak menyimpan apa pun.
 pub async fn bep_resep(
-    State(app): State<StateApp>,
+    State(app): State<StateApp>, sesi: Sesi,
     IdPath(id): IdPath<i64>,
     QueryMasuk(param): QueryMasuk<ParamBepDto>,
 ) -> HasilApi<BepDto> {
-    let data = resep::ambil(&app.pool, app.usaha_id, id).await?;
-    let pengaturan = usaha::ambil_pengaturan(&app.pool, app.usaha_id).await?;
-    let hpp = katalog::muat(&app.pool, app.usaha_id)
+    let data = resep::ambil(&app.pool, sesi.usaha_id, id).await?;
+    let pengaturan = usaha::ambil_pengaturan(&app.pool, sesi.usaha_id).await?;
+    let hpp = katalog::muat(&app.pool, sesi.usaha_id)
         .await?
         .hitung_hpp(id)?
         .hpp_per_porsi;
@@ -95,17 +95,17 @@ pub async fn bep_resep(
 ///
 /// Hanya menghitung di salinan katalog: data di database tidak berubah.
 pub async fn simulasi(
-    State(app): State<StateApp>,
+    State(app): State<StateApp>, sesi: Sesi,
     QueryMasuk(param): QueryMasuk<ParamSimulasiDto>,
 ) -> HasilApi<SimulasiDto> {
     let persen = dari_f64(param.persen, "Persen perubahan")?;
-    let data_bahan = bahan::ambil(&app.pool, app.usaha_id, param.bahan_id).await?;
-    let target = usaha::ambil_pengaturan(&app.pool, app.usaha_id)
+    let data_bahan = bahan::ambil(&app.pool, sesi.usaha_id, param.bahan_id).await?;
+    let target = usaha::ambil_pengaturan(&app.pool, sesi.usaha_id)
         .await?
         .target_margin_persen;
-    let katalog = katalog::muat(&app.pool, app.usaha_id).await?;
+    let katalog = katalog::muat(&app.pool, sesi.usaha_id).await?;
     let dampak = simulasi_perubahan_harga(&katalog, param.bahan_id, persen, target)?;
-    let kategori = resep::peta_kategori(&app.pool, app.usaha_id).await?;
+    let kategori = resep::peta_kategori(&app.pool, sesi.usaha_id).await?;
 
     let harga_baru = ke_rupiah(
         Decimal::from(data_bahan.harga_beli) * (Decimal::ONE + persen / Decimal::ONE_HUNDRED),

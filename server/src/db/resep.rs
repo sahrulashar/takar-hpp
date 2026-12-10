@@ -238,6 +238,16 @@ pub async fn simpan(
     let input = rapikan(input)?;
     let mut tx = pool.begin().await?;
 
+    if id.is_none() {
+        // Kunci baris usaha dulu supaya dua permintaan bersamaan tidak sama-sama lolos batas.
+        let pro = crate::db::usaha::pro_aktif(&mut tx, usaha_id, true).await?;
+        let jumlah: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM resep WHERE usaha_id = ?")
+            .bind(usaha_id)
+            .fetch_one(&mut *tx)
+            .await?;
+        crate::domain::paket::cek_tambah_resep(pro, jumlah)?;
+    }
+
     if let Some(id) = id {
         let ada: Option<i64> =
             sqlx::query_scalar("SELECT id FROM resep WHERE id = ? AND usaha_id = ? FOR UPDATE")

@@ -21,16 +21,54 @@ pub struct Pengaturan {
 
 /// Buat usaha baru beserta channel bawaannya. Mengembalikan id usaha.
 pub async fn buat(pool: &MySqlPool, nama_usaha: &str) -> Hasil<i64> {
-    let nama = teks_opsional(Some(nama_usaha), "Nama usaha", 100)?.unwrap_or_default();
     let mut tx = pool.begin().await?;
-    let usaha_id = sqlx::query("INSERT INTO usaha (nama_usaha) VALUES (?)")
-        .bind(&nama)
-        .execute(&mut *tx)
-        .await?
-        .last_insert_id() as i64;
-    isi_channel_bawaan(&mut tx, usaha_id).await?;
+    let usaha_id = buat_di(&mut tx, nama_usaha).await?;
     tx.commit().await?;
     Ok(usaha_id)
+}
+
+/// Versi `buat` di dalam transaksi yang sudah ada.
+pub async fn buat_di(conn: &mut MySqlConnection, nama_usaha: &str) -> Hasil<i64> {
+    let nama = teks_opsional(Some(nama_usaha), "Nama usaha", 100)?.unwrap_or_default();
+    let usaha_id = sqlx::query("INSERT INTO usaha (nama_usaha) VALUES (?)")
+        .bind(&nama)
+        .execute(&mut *conn)
+        .await?
+        .last_insert_id() as i64;
+    isi_channel_bawaan(conn, usaha_id).await?;
+    Ok(usaha_id)
+}
+
+/// Apakah usaha ini sedang Pro. `kunci` = kunci baris usaha sampai transaksi selesai
+/// (dipakai saat menambah resep, supaya dua permintaan bersamaan tidak lolos batas).
+pub async fn pro_aktif(conn: &mut MySqlConnection, usaha_id: i64, kunci: bool) -> Hasil<bool> {
+    let sql = if kunci {
+        "SELECT CAST(COALESCE(pro_sampai > UTC_TIMESTAMP(), 0) AS SIGNED) FROM usaha WHERE id = ? FOR UPDATE"
+    } else {
+        "SELECT CAST(COALESCE(pro_sampai > UTC_TIMESTAMP(), 0) AS SIGNED) FROM usaha WHERE id = ?"
+    };
+    let pro: Option<i64> = sqlx::query_scalar(sql)
+        .bind(usaha_id)
+        .fetch_optional(&mut *conn)
+        .await?;
+    pro.map(|p| p != 0)
+        .ok_or_else(|| TakarError::tidak_ditemukan("Usaha tidak ditemukan"))
+}
+
+/// Hapus usaha beserta SEMUA datanya (resep, bahan, channel, pengguna, sesi, langganan).
+pub async fn hapus_di(conn: &mut MySqlConnection, usaha_id: i64) -> Hasil<()> {
+    // Item resep dulu: FK ke bahan & sub-resep tidak CASCADE.
+    sqlx::query(
+        "DELETE i FROM item_resep i JOIN resep r ON r.id = i.resep_id WHERE r.usaha_id = ?",
+    )
+    .bind(usaha_id)
+    .execute(&mut *conn)
+    .await?;
+    sqlx::query("DELETE FROM usaha WHERE id = ?")
+        .bind(usaha_id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(())
 }
 
 async fn isi_channel_bawaan(conn: &mut MySqlConnection, usaha_id: i64) -> Hasil<()> {
@@ -49,16 +87,6 @@ async fn isi_channel_bawaan(conn: &mut MySqlConnection, usaha_id: i64) -> Hasil<
     Ok(())
 }
 
-/// Selama belum ada login: pakai usaha pertama, atau buat satu jika database masih kosong.
-pub async fn pastikan_ada(pool: &MySqlPool) -> Hasil<i64> {
-    let ada: Option<i64> = sqlx::query_scalar("SELECT id FROM usaha ORDER BY id LIMIT 1")
-        .fetch_optional(pool)
-        .await?;
-    match ada {
-        Some(id) => Ok(id),
-        None => buat(pool, "").await,
-    }
-}
 
 #[derive(sqlx::FromRow)]
 struct BarisPengaturan {
@@ -151,13 +179,6 @@ mod tests {
                 ("ShopeeFood".to_string(), false),
             ]
         );
-    }
-
-    #[sqlx::test]
-    async fn pastikan_ada_tidak_membuat_dua_kali(pool: MySqlPool) {
-        let a = pastikan_ada(&pool).await.unwrap();
-        let b = pastikan_ada(&pool).await.unwrap();
-        assert_eq!(a, b);
     }
 
     #[sqlx::test]

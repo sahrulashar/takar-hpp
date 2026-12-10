@@ -7,7 +7,7 @@ use rust_decimal::Decimal;
 use crate::api::dto::{
     angka, AnalisisHargaDto, HargaChannelDto, HargaResepDto, InputHargaJualDto, ParamHargaDto,
 };
-use crate::api::{HasilApi, IdPath, JsonMasuk, QueryMasuk, StateApp};
+use crate::api::{HasilApi, IdPath, JsonMasuk, QueryMasuk, StateApp, Sesi};
 use crate::db::{channel, katalog, resep, usaha};
 use crate::domain::angka::{ke_persen, ke_rupiah};
 use crate::domain::harga::{analisis_harga, harga_saran};
@@ -19,28 +19,28 @@ use crate::error::{Hasil, TakarError};
 /// Tanpa `harga_jual`, yang dianalisis adalah harga jual tersimpan. Dengan `harga_jual`,
 /// hasilnya pratinjau saja (tidak menyimpan apa pun), untuk dihitung ulang saat mengetik.
 pub async fn harga_resep(
-    State(app): State<StateApp>,
+    State(app): State<StateApp>, sesi: Sesi,
     IdPath(id): IdPath<i64>,
     QueryMasuk(param): QueryMasuk<ParamHargaDto>,
 ) -> HasilApi<HargaResepDto> {
-    Ok(Json(susun(&app, id, param.harga_jual).await?))
+    Ok(Json(susun(&app, &sesi, id, param.harga_jual).await?))
 }
 
 /// PUT /api/resep/{id}/harga-jual: simpan harga jual saja, lalu kirim analisis terbarunya.
 pub async fn simpan_harga_jual(
-    State(app): State<StateApp>,
+    State(app): State<StateApp>, sesi: Sesi,
     IdPath(id): IdPath<i64>,
     JsonMasuk(dto): JsonMasuk<InputHargaJualDto>,
 ) -> HasilApi<HargaResepDto> {
-    resep::ubah_harga_jual(&app.pool, app.usaha_id, id, dto.harga_jual).await?;
-    Ok(Json(susun(&app, id, None).await?))
+    resep::ubah_harga_jual(&app.pool, sesi.usaha_id, id, dto.harga_jual).await?;
+    Ok(Json(susun(&app, &sesi, id, None).await?))
 }
 
-async fn susun(app: &StateApp, id: i64, pratinjau: Option<i64>) -> Hasil<HargaResepDto> {
-    let data = resep::ambil(&app.pool, app.usaha_id, id).await?;
-    let pengaturan = usaha::ambil_pengaturan(&app.pool, app.usaha_id).await?;
-    let semua_channel = channel::daftar(&app.pool, app.usaha_id).await?;
-    let hpp = katalog::muat(&app.pool, app.usaha_id)
+async fn susun(app: &StateApp, sesi: &Sesi, id: i64, pratinjau: Option<i64>) -> Hasil<HargaResepDto> {
+    let data = resep::ambil(&app.pool, sesi.usaha_id, id).await?;
+    let pengaturan = usaha::ambil_pengaturan(&app.pool, sesi.usaha_id).await?;
+    let semua_channel = channel::daftar(&app.pool, sesi.usaha_id).await?;
+    let hpp = katalog::muat(&app.pool, sesi.usaha_id)
         .await?
         .hitung_hpp(id)?
         .hpp_per_porsi;

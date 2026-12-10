@@ -1,3 +1,4 @@
+import '../akun/pro_page.dart';
 import 'dart:async';
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -38,6 +39,15 @@ class ResepEditorPage extends ConsumerWidget {
     final bahan = ref.watch(daftarBahanProvider);
     final resep = id == null ? null : ref.watch(resepProvider(id!));
     final judul = Text(id == null ? 'Resep baru' : 'Ubah resep');
+
+    // Paket gratis: batas jumlah resep (server tetap memeriksa ulang saat simpan).
+    final akun = id == null ? ref.watch(akunProvider).value : null;
+    if (akun != null && !akun.bisaTambahResep) {
+      return Scaffold(
+        appBar: AppBar(title: judul),
+        body: BatasResepGratis(batas: akun.batasResep!),
+      );
+    }
 
     final galat = referensi.error ?? bahan.error ?? resep?.error;
     if (galat != null) {
@@ -389,6 +399,11 @@ class _EditorState extends ConsumerState<_Editor> {
     } catch (e) {
       if (!mounted) return;
       setState(() => _menyimpan = false);
+      if (galatKhususPro(e)) {
+        ref.invalidate(akunProvider);
+        await tawarkanPro(context, pesanGalat(e));
+        return;
+      }
       tampilkanPesan(context, pesanGalat(e), galat: true);
     }
   }

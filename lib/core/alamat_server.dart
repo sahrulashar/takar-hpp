@@ -37,7 +37,8 @@ Future<String> bacaAlamatTersimpan() async {
   return prefs.getString(_kunci) ?? alamatServer;
 }
 
-/// "192.168.1.5:8080" → "http://192.168.1.5:8080". `null` jika tidak valid.
+/// "192.168.1.5:8080" → "http://192.168.1.5:8080". `null` jika tidak valid,
+/// atau jika alamat internet tanpa https (lihat [alamatAman]).
 String? rapikanAlamat(String teks) {
   var t = teks.trim();
   if (t.isEmpty) return null;
@@ -50,7 +51,8 @@ String? rapikanAlamat(String teks) {
       !(uri.scheme == 'http' || uri.scheme == 'https') ||
       uri.host.isEmpty ||
       (uri.path.isNotEmpty && uri.path != '/') ||
-      uri.hasQuery) {
+      uri.hasQuery ||
+      !alamatAman(t)) {
     return null;
   }
   return t;

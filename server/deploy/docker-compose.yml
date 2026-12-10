@@ -1,0 +1,68 @@
+# Takar di VPS: MySQL + server Rust + Caddy (HTTPS otomatis).
+# Hanya Caddy yang terbuka ke internet (port 80/443). MySQL & server Rust
+# hanya bisa diakses di jaringan internal Docker.
+#
+#   cd server/deploy
+#   cp .env.example .env      # isi semua nilai
+#   docker compose up -d --build
+services:
+  mysql:
+    image: mysql:8.4
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: takar
+      MYSQL_USER: takar
+      MYSQL_PASSWORD: ${MYSQL_PASSWORD:?isi MYSQL_PASSWORD di .env}
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?isi MYSQL_ROOT_PASSWORD di .env}
+    volumes:
+      - mysql-data:/var/lib/mysql
+    networks: [dalam]
+    healthcheck:
+      test: ["CMD", "mysqladmin", "ping", "-h", "127.0.0.1", "--silent"]
+      interval: 10s
+      retries: 10
+
+  takar:
+    build: ..
+    restart: unless-stopped
+    depends_on:
+      mysql:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: mysql://takar:${MYSQL_PASSWORD}@mysql:3306/takar
+      TAKAR_PROXY: "1"
+      TAKAR_PLAY_PAKET: ${TAKAR_PLAY_PAKET:-}
+      TAKAR_PLAY_KUNCI: ${TAKAR_PLAY_KUNCI:-}
+      TAKAR_PRODUK_PRO: ${TAKAR_PRODUK_PRO:-}
+    volumes:
+      - ./rahasia:/rahasia:ro
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    # "luar" hanya untuk keluar ke Google Play; tidak ada port yang dibuka.
+    networks: [dalam, luar]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    depends_on: [takar]
+    ports:
+      - "80:80"
+      - "443:443"
+    environment:
+      TAKAR_DOMAIN: ${TAKAR_DOMAIN:?isi TAKAR_DOMAIN di .env}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    networks: [dalam, luar]
+
+networks:
+  dalam:
+    internal: true
+  luar: {}
+
+volumes:
+  mysql-data:
+  caddy-data:
+  caddy-config:

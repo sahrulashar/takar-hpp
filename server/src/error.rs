@@ -27,6 +27,24 @@ pub enum KodeError {
     MasihDipakai,
     /// Gangguan database (detailnya hanya dicatat di log server).
     Database,
+    /// Belum masuk, atau sesi sudah berakhir.
+    BelumMasuk,
+    /// Email atau kata sandi salah (pesan sama untuk keduanya).
+    MasukGagal,
+    /// Email sudah dipakai akun lain.
+    EmailSudahTerdaftar,
+    /// Data yang dikirim melebihi batas ukuran.
+    TerlaluBesar,
+    /// Terlalu banyak percobaan dalam waktu singkat.
+    TerlaluBanyak,
+    /// Fitur khusus Pro, atau batas paket gratis tercapai.
+    KhususPro,
+    /// Pembelian tidak sah / tidak aktif / bukan milik akun ini.
+    PembelianTidakSah,
+    /// Pembelian sudah dipakai akun lain.
+    PembelianSudahDipakai,
+    /// Pembayaran belum dikonfigurasi di server, atau Google Play tidak bisa dihubungi.
+    PembayaranTidakTersedia,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error, Serialize)]
@@ -52,6 +70,17 @@ impl TakarError {
 
     pub fn tidak_ditemukan(pesan: impl Into<String>) -> Self {
         Self::new(KodeError::TidakDitemukan, pesan)
+    }
+
+    pub fn belum_masuk() -> Self {
+        Self::new(
+            KodeError::BelumMasuk,
+            "Sesi kamu sudah berakhir. Silakan masuk lagi.",
+        )
+    }
+
+    pub fn khusus_pro(pesan: impl Into<String>) -> Self {
+        Self::new(KodeError::KhususPro, pesan)
     }
 
     pub fn siklus_resep() -> Self {

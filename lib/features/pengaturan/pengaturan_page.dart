@@ -1,3 +1,4 @@
+import '../akun/bagian_akun.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
@@ -105,6 +106,8 @@ class _PengaturanPageState extends ConsumerState<PengaturanPage> {
     return ListView(
       padding: EdgeInsets.fromLTRB(16, 4, 16, 32 + ruangBawah(context)),
       children: [
+        const BagianAkun(),
+        const SizedBox(height: 8),
         TextField(
           controller: _nama,
           textCapitalization: TextCapitalization.words,

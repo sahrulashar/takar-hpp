@@ -9,16 +9,53 @@ use serde_json::{json, Value};
 use sqlx::MySqlPool;
 use tower::ServiceExt;
 
-use takar_server::api::{router, StateApp};
-use takar_server::db;
+use takar_server::api::{router, Konfigurasi, StateApp};
 
-async fn siapkan(pool: MySqlPool) -> Router {
-    let usaha_id = db::usaha::buat(&pool, "Usaha uji").await.unwrap();
-    router(StateApp { pool, usaha_id })
+/// Router + token login milik satu akun uji.
+#[derive(Clone)]
+struct Uji {
+    app: Router,
+    token: Option<String>,
 }
 
-async fn kirim(app: &Router, metode: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
+impl Uji {
+    /// Sudut pandang orang yang belum masuk (tanpa token).
+    fn tamu(&self) -> Uji {
+        Uji { app: self.app.clone(), token: None }
+    }
+
+    fn dengan_token(&self, token: &str) -> Uji {
+        Uji { app: self.app.clone(), token: Some(token.to_string()) }
+    }
+}
+
+fn router_uji(pool: MySqlPool) -> Router {
+    router(StateApp::new(pool, Konfigurasi::default()))
+}
+
+/// Daftarkan akun baru lewat API dan kembalikan klien yang sudah masuk.
+async fn akun_baru(app: &Uji, email: &str) -> Uji {
+    let (status, b) = kirim(
+        &app.tamu(),
+        "POST",
+        "/api/akun/daftar",
+        Some(json!({ "email": email, "sandi": "rahasia123", "nama_usaha": "Usaha uji" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{b}");
+    app.dengan_token(b["token"].as_str().unwrap())
+}
+
+async fn siapkan(pool: MySqlPool) -> Uji {
+    let app = Uji { app: router_uji(pool), token: None };
+    akun_baru(&app, "uji@takar.id").await
+}
+
+async fn kirim(app: &Uji, metode: &str, uri: &str, body: Option<Value>) -> (StatusCode, Value) {
     let mut req = Request::builder().method(metode).uri(uri);
+    if let Some(t) = &app.token {
+        req = req.header("authorization", format!("Bearer {t}"));
+    }
     let body = match body {
         Some(v) => {
             req = req.header("content-type", "application/json");
@@ -26,7 +63,7 @@ async fn kirim(app: &Router, metode: &str, uri: &str, body: Option<Value>) -> (S
         }
         None => Body::empty(),
     };
-    let res = app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
+    let res = app.app.clone().oneshot(req.body(body).unwrap()).await.unwrap();
     let status = res.status();
     let bytes = res.into_body().collect().await.unwrap().to_bytes();
     let json = if bytes.is_empty() {
@@ -37,7 +74,7 @@ async fn kirim(app: &Router, metode: &str, uri: &str, body: Option<Value>) -> (S
     (status, json)
 }
 
-async fn tambah_bahan(app: &Router, nama: &str, harga: i64, jumlah: f64, satuan: &str) -> i64 {
+async fn tambah_bahan(app: &Uji, nama: &str, harga: i64, jumlah: f64, satuan: &str) -> i64 {
     let (status, b) = kirim(
         app,
         "POST",
@@ -73,7 +110,7 @@ fn resep_nastar(ids: &[i64; 5], mentega_gram: f64) -> Value {
     })
 }
 
-async fn isi_nastar(app: &Router) -> ([i64; 5], i64) {
+async fn isi_nastar(app: &Uji) -> ([i64; 5], i64) {
     let ids = [
         tambah_bahan(app, "Tepung terigu", 14_000, 1.0, "kg").await,
         tambah_bahan(app, "Mentega", 80_000, 1.0, "kg").await,
@@ -629,7 +666,7 @@ async fn sub_resep_lewat_api(pool: MySqlPool) {
 }
 
 /// Ringkasan isi usaha yang tidak bergantung pada id: untuk membandingkan sebelum/sesudah pulih.
-async fn potret(app: &Router) -> Value {
+async fn potret(app: &Uji) -> Value {
     let (_, resep) = kirim(app, "GET", "/api/resep", None).await;
     let (_, bahan) = kirim(app, "GET", "/api/bahan", None).await;
     let (_, pengaturan) = kirim(app, "GET", "/api/pengaturan", None).await;
@@ -723,11 +760,7 @@ async fn cadangan_dan_pulihkan(pool: MySqlPool) {
     assert_eq!(berkas["resep"].as_array().unwrap().len(), 3);
 
     // Pulihkan ke usaha lain yang masih kosong → isinya sama persis
-    let usaha_baru = db::usaha::buat(&pool, "").await.unwrap();
-    let app2 = router(StateApp {
-        pool: pool.clone(),
-        usaha_id: usaha_baru,
-    });
+    let app2 = akun_baru(&app, "kedua@takar.id").await;
     let (status, r) = kirim(&app2, "POST", "/api/cadangan", Some(berkas.clone())).await;
     assert_eq!(status, StatusCode::OK, "{r}");
     assert_eq!(r, json!({ "bahan": 5, "resep": 3, "channel": 4 }));
@@ -771,4 +804,438 @@ async fn cadangan_dan_pulihkan(pool: MySqlPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 
     assert_eq!(potret(&app).await, sebelum);
+}
+
+// ---------------------------------------------------------------------------
+// Fase 7: akun, keamanan, paket gratis/Pro, langganan
+// ---------------------------------------------------------------------------
+
+async fn kirim_mentah(app: &Uji, metode: &str, uri: &str) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let mut req = Request::builder().method(metode).uri(uri);
+    if let Some(t) = &app.token {
+        req = req.header("authorization", format!("Bearer {t}"));
+    }
+    let res = app.app.clone().oneshot(req.body(Body::empty()).unwrap()).await.unwrap();
+    let status = res.status();
+    let headers = res.headers().clone();
+    let bytes = res.into_body().collect().await.unwrap().to_bytes().to_vec();
+    (status, headers, bytes)
+}
+
+async fn masuk(app: &Uji, email: &str, sandi: &str) -> (StatusCode, Value) {
+    kirim(
+        &app.tamu(),
+        "POST",
+        "/api/akun/masuk",
+        Some(json!({ "email": email, "sandi": sandi })),
+    )
+    .await
+}
+
+fn resep_sederhana(nama: &str, bahan_id: i64) -> Value {
+    json!({
+        "nama": nama, "kategori": "Kue", "hasil_jumlah": 10, "hasil_satuan": "pcs",
+        "item": [ { "bahan_id": bahan_id, "jumlah": 100, "satuan": "g" } ],
+        "biaya_lain": []
+    })
+}
+
+#[sqlx::test]
+async fn tanpa_login_ditolak(pool: MySqlPool) {
+    let app = siapkan(pool).await;
+    let tamu = app.tamu();
+    for (m, uri) in [
+        ("GET", "/api/bahan"),
+        ("GET", "/api/resep"),
+        ("GET", "/api/dashboard"),
+        ("GET", "/api/pengaturan"),
+        ("GET", "/api/cadangan"),
+        ("GET", "/api/akun"),
+        ("POST", "/api/akun/keluar"),
+        ("GET", "/api/resep/1/pdf"),
+    ] {
+        let (status, e) = kirim(&tamu, m, uri, None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{m} {uri}");
+        assert_eq!(e["kode"], "BELUM_MASUK");
+    }
+    // Token palsu / rusak juga ditolak
+    for t in ["x", "Bearer", &"A".repeat(43), "' OR 1=1 --"] {
+        let (status, _) = kirim(&app.dengan_token(t), "GET", "/api/bahan", None).await;
+        assert_eq!(status, StatusCode::UNAUTHORIZED, "{t}");
+    }
+    // Yang publik: cek kesehatan & referensi satuan
+    assert_eq!(kirim(&tamu, "GET", "/api/kesehatan", None).await.0, StatusCode::OK);
+    assert_eq!(kirim(&tamu, "GET", "/api/referensi", None).await.0, StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn daftar_masuk_keluar(pool: MySqlPool) {
+    let app = siapkan(pool).await;
+    let (status, a) = kirim(&app, "GET", "/api/akun", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(a["email"], "uji@takar.id");
+    assert_eq!(a["pro"], false);
+    assert_eq!(a["batas_resep"], 5);
+    assert_eq!(a["id_tagihan"].as_str().unwrap().len(), 32);
+    assert!(a.get("hash_sandi").is_none());
+
+    // Email sama (beda huruf besar/kecil & spasi) ditolak
+    let (status, e) = kirim(
+        &app.tamu(),
+        "POST",
+        "/api/akun/daftar",
+        Some(json!({ "email": "  UJI@Takar.ID ", "sandi": "rahasia123" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CONFLICT, "{e}");
+    assert_eq!(e["kode"], "EMAIL_SUDAH_TERDAFTAR");
+    // Sandi lemah & email aneh ditolak
+    for body in [
+        json!({ "email": "baru@takar.id", "sandi": "1234567" }),
+        json!({ "email": "bukan-email", "sandi": "rahasia123" }),
+    ] {
+        let (status, _) = kirim(&app.tamu(), "POST", "/api/akun/daftar", Some(body)).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+
+    // Sandi salah & email tak terdaftar: pesan sama persis (tidak membocorkan email)
+    let (s1, e1) = masuk(&app, "uji@takar.id", "salah-sandi").await;
+    let (s2, e2) = masuk(&app, "tidak-ada@takar.id", "salah-sandi").await;
+    assert_eq!(s1, StatusCode::UNAUTHORIZED);
+    assert_eq!((s1, &e1), (s2, &e2));
+
+    let (status, m) = masuk(&app, "Uji@Takar.id", "rahasia123").await;
+    assert_eq!(status, StatusCode::OK, "{m}");
+    let hp2 = app.dengan_token(m["token"].as_str().unwrap());
+    assert_eq!(kirim(&hp2, "GET", "/api/bahan", None).await.0, StatusCode::OK);
+
+    // Keluar: token HP2 mati, HP1 tetap jalan
+    assert_eq!(kirim(&hp2, "POST", "/api/akun/keluar", None).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(kirim(&hp2, "GET", "/api/bahan", None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(kirim(&app, "GET", "/api/bahan", None).await.0, StatusCode::OK);
+}
+
+#[sqlx::test]
+async fn data_antar_akun_terpisah(pool: MySqlPool) {
+    let a = siapkan(pool.clone()).await;
+    let b = akun_baru(&a, "budi@takar.id").await;
+    let (ids, nastar) = isi_nastar(&a).await;
+    takar_server::db::akun::beri_pro(&pool, "budi@takar.id", 30).await.unwrap();
+
+    // B tidak melihat & tidak bisa menyentuh data A
+    assert_eq!(kirim(&b, "GET", "/api/bahan", None).await.1, json!([]));
+    assert_eq!(kirim(&b, "GET", "/api/resep", None).await.1, json!([]));
+    let bahan_a = ids[0];
+    for (m, uri, body) in [
+        ("GET", format!("/api/bahan/{bahan_a}"), None),
+        ("GET", format!("/api/bahan/{bahan_a}/riwayat"), None),
+        (
+            "PUT",
+            format!("/api/bahan/{bahan_a}"),
+            Some(json!({ "nama": "Curian", "kategori": "Lainnya", "harga_beli": 1, "jumlah_beli": 1, "satuan_beli": "kg" })),
+        ),
+        ("DELETE", format!("/api/bahan/{bahan_a}"), None),
+        ("GET", format!("/api/resep/{nastar}"), None),
+        ("GET", format!("/api/resep/{nastar}/hpp"), None),
+        ("GET", format!("/api/resep/{nastar}/harga"), None),
+        ("GET", format!("/api/resep/{nastar}/bep"), None),
+        ("GET", format!("/api/resep/{nastar}/pdf"), None),
+        ("PUT", format!("/api/resep/{nastar}/harga-jual"), Some(json!({ "harga_jual": 1 }))),
+        ("PUT", format!("/api/resep/{nastar}"), Some(resep_sederhana("Curian", bahan_a))),
+        ("DELETE", format!("/api/resep/{nastar}"), None),
+    ] {
+        let (status, e) = kirim(&b, m, &uri, body).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{m} {uri}: {e}");
+    }
+    // Memakai bahan / sub-resep milik A di resep B juga ditolak
+    let (status, _) = kirim(&b, "POST", "/api/resep", Some(resep_sederhana("Curian", bahan_a))).await;
+    assert_ne!(status, StatusCode::CREATED);
+    let (status, _) = kirim(
+        &b,
+        "POST",
+        "/api/hitung/hpp-draf",
+        Some(json!({
+            "nama": "x", "kategori": "Kue", "hasil_jumlah": 1, "hasil_satuan": "pcs",
+            "item": [ { "sub_resep_id": nastar, "jumlah": 1, "satuan": "toples" } ], "biaya_lain": []
+        })),
+    )
+    .await;
+    assert_ne!(status, StatusCode::OK);
+    // Harga massal untuk bahan A dari akun B tidak mengubah apa pun
+    let (status, _) = kirim(
+        &b,
+        "POST",
+        "/api/bahan/harga-massal",
+        Some(json!({ "perubahan": [ { "bahan_id": bahan_a, "harga_beli": 1 } ] })),
+    )
+    .await;
+    assert_ne!(status, StatusCode::OK);
+
+    // Data A masih utuh
+    let (_, bahan) = kirim(&a, "GET", &format!("/api/bahan/{bahan_a}"), None).await;
+    assert_eq!(bahan["nama"], "Tepung terigu");
+    assert_eq!(bahan["harga_beli"], 14_000);
+    assert_eq!(kirim(&a, "GET", "/api/resep", None).await.1.as_array().unwrap().len(), 1);
+}
+
+#[sqlx::test]
+async fn batas_paket_gratis_dan_pro(pool: MySqlPool) {
+    let app = siapkan(pool.clone()).await;
+    let tepung = tambah_bahan(&app, "Tepung", 14_000, 1.0, "kg").await;
+    for i in 1..=5 {
+        let (status, r) = kirim(&app, "POST", "/api/resep", Some(resep_sederhana(&format!("Kue {i}"), tepung))).await;
+        assert_eq!(status, StatusCode::CREATED, "{r}");
+    }
+    let (status, e) = kirim(&app, "POST", "/api/resep", Some(resep_sederhana("Kue 6", tepung))).await;
+    assert_eq!(status, StatusCode::PAYMENT_REQUIRED, "{e}");
+    assert_eq!(e["kode"], "KHUSUS_PRO");
+    // Mengubah resep yang sudah ada tetap boleh
+    let (_, daftar) = kirim(&app, "GET", "/api/resep", None).await;
+    let id = daftar[0]["id"].as_i64().unwrap();
+    let (status, _) = kirim(&app, "PUT", &format!("/api/resep/{id}"), Some(resep_sederhana("Kue ubah", tepung))).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // PDF khusus Pro
+    let (status, _, _) = kirim_mentah(&app, "GET", &format!("/api/resep/{id}/pdf")).await;
+    assert_eq!(status, StatusCode::PAYMENT_REQUIRED);
+
+    // Pulihkan cadangan berisi 6 resep ditolak untuk akun gratis
+    let (_, mut berkas) = kirim(&app, "GET", "/api/cadangan", None).await;
+    let mut tambahan = berkas["resep"][0].clone();
+    tambahan["id"] = json!(999);
+    tambahan["nama"] = json!("Kue 6");
+    berkas["resep"].as_array_mut().unwrap().push(tambahan);
+    let (status, e) = kirim(&app, "POST", "/api/cadangan", Some(berkas.clone())).await;
+    assert_eq!(status, StatusCode::PAYMENT_REQUIRED, "{e}");
+
+    // Jadi Pro (lewat perintah admin): batas hilang
+    takar_server::db::akun::beri_pro(&pool, "uji@takar.id", 30).await.unwrap();
+    let (_, a) = kirim(&app, "GET", "/api/akun", None).await;
+    assert_eq!(a["pro"], true);
+    assert_eq!(a["batas_resep"], Value::Null);
+    assert!(a["pro_sampai"].as_str().unwrap().ends_with('Z'));
+    let (status, _) = kirim(&app, "POST", "/api/resep", Some(resep_sederhana("Kue 6", tepung))).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let (status, headers, isi) = kirim_mentah(&app, "GET", &format!("/api/resep/{id}/pdf")).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers["content-type"], "application/pdf");
+    assert_eq!(headers["content-disposition"], "attachment; filename=\"takar-kue-ubah.pdf\"");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert_eq!(headers["cache-control"], "no-store");
+    assert!(isi.starts_with(b"%PDF-1.4"));
+    assert!(String::from_utf8_lossy(&isi).contains("(Kue ubah)"));
+    let (status, _) = kirim(&app, "POST", "/api/cadangan", Some(berkas)).await;
+    assert_eq!(status, StatusCode::OK);
+
+    // Pro dicabut: tambah resep ditolak lagi, data tetap ada
+    takar_server::db::akun::beri_pro(&pool, "uji@takar.id", 0).await.unwrap();
+    let (status, _) = kirim(&app, "POST", "/api/resep", Some(resep_sederhana("Kue 7", tepung))).await;
+    assert_eq!(status, StatusCode::PAYMENT_REQUIRED);
+    assert_eq!(kirim(&app, "GET", "/api/resep", None).await.1.as_array().unwrap().len(), 6);
+}
+
+#[sqlx::test]
+async fn riwayat_harga_gratis_dibatasi(pool: MySqlPool) {
+    let app = siapkan(pool.clone()).await;
+    let id = tambah_bahan(&app, "Mentega", 80_000, 1.0, "kg").await;
+    for harga in [82_000, 85_000] {
+        kirim(
+            &app,
+            "PUT",
+            &format!("/api/bahan/{id}"),
+            Some(json!({ "nama": "Mentega", "kategori": "Lainnya", "harga_beli": harga, "jumlah_beli": 1, "satuan_beli": "kg" })),
+        )
+        .await;
+    }
+    // Mundurkan dua catatan pertama jadi 40 & 60 hari lalu
+    sqlx::query(
+        "UPDATE riwayat_harga SET tanggal = UTC_TIMESTAMP() - INTERVAL 60 DAY WHERE bahan_id = ? AND harga_beli = 80000",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE riwayat_harga SET tanggal = UTC_TIMESTAMP() - INTERVAL 40 DAY WHERE bahan_id = ? AND harga_beli = 82000",
+    )
+    .bind(id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let (_, r) = kirim(&app, "GET", &format!("/api/bahan/{id}/riwayat"), None).await;
+    assert_eq!(r.as_array().unwrap().len(), 1, "{r}");
+    assert_eq!(r[0]["harga_beli"], 85_000);
+
+    takar_server::db::akun::beri_pro(&pool, "uji@takar.id", 30).await.unwrap();
+    let (_, r) = kirim(&app, "GET", &format!("/api/bahan/{id}/riwayat"), None).await;
+    assert_eq!(r.as_array().unwrap().len(), 3);
+}
+
+#[sqlx::test]
+async fn ganti_sandi_dan_hapus_akun(pool: MySqlPool) {
+    let hp1 = siapkan(pool.clone()).await;
+    let lain = akun_baru(&hp1, "lain@takar.id").await;
+    tambah_bahan(&lain, "Gula", 15_000, 1.0, "kg").await;
+    let (_, m) = masuk(&hp1, "uji@takar.id", "rahasia123").await;
+    let hp2 = hp1.dengan_token(m["token"].as_str().unwrap());
+
+    let (status, _) = kirim(
+        &hp1,
+        "PUT",
+        "/api/akun/sandi",
+        Some(json!({ "sandi_lama": "salah-sekali", "sandi_baru": "sandiBaru99" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    let (status, _) = kirim(
+        &hp1,
+        "PUT",
+        "/api/akun/sandi",
+        Some(json!({ "sandi_lama": "rahasia123", "sandi_baru": "sandiBaru99" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    // HP lain otomatis keluar, HP ini tetap masuk
+    assert_eq!(kirim(&hp2, "GET", "/api/bahan", None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(kirim(&hp1, "GET", "/api/bahan", None).await.0, StatusCode::OK);
+    assert_eq!(masuk(&hp1, "uji@takar.id", "rahasia123").await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(masuk(&hp1, "uji@takar.id", "sandiBaru99").await.0, StatusCode::OK);
+
+    // Hapus akun wajib sandi yang benar
+    tambah_bahan(&hp1, "Tepung", 14_000, 1.0, "kg").await;
+    let (status, _) = kirim(&hp1, "POST", "/api/akun/hapus", Some(json!({ "sandi": "rahasia123" }))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+    assert_eq!(kirim(&hp1, "GET", "/api/bahan", None).await.1.as_array().unwrap().len(), 1);
+    let (status, _) = kirim(&hp1, "POST", "/api/akun/hapus", Some(json!({ "sandi": "sandiBaru99" }))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    assert_eq!(kirim(&hp1, "GET", "/api/bahan", None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(masuk(&hp1, "uji@takar.id", "sandiBaru99").await.0, StatusCode::UNAUTHORIZED);
+    let sisa: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM bahan").fetch_one(&pool).await.unwrap();
+    assert_eq!(sisa, 1, "hanya data akun lain yang tersisa");
+    assert_eq!(kirim(&lain, "GET", "/api/bahan", None).await.1.as_array().unwrap().len(), 1);
+    // Email boleh dipakai daftar lagi
+    akun_baru(&hp1, "uji@takar.id").await;
+}
+
+#[sqlx::test]
+async fn tebak_sandi_dibatasi(pool: MySqlPool) {
+    let app = siapkan(pool).await;
+    for _ in 0..10 {
+        assert_eq!(masuk(&app, "uji@takar.id", "tebakan-salah").await.0, StatusCode::UNAUTHORIZED);
+    }
+    // Setelah 10 gagal, sandi benar pun ditolak sementara
+    let (status, e) = masuk(&app, "uji@takar.id", "rahasia123").await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS, "{e}");
+    assert_eq!(e["kode"], "TERLALU_BANYAK");
+}
+
+#[sqlx::test]
+async fn body_terlalu_besar_ditolak(pool: MySqlPool) {
+    let app = siapkan(pool).await;
+    let besar = "x".repeat(2 * 1024 * 1024);
+    let (status, _) = kirim(
+        &app,
+        "POST",
+        "/api/bahan",
+        Some(json!({ "nama": besar, "kategori": "Lainnya", "harga_beli": 1, "jumlah_beli": 1, "satuan_beli": "kg" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::PAYLOAD_TOO_LARGE);
+}
+
+mod play_palsu {
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    use takar_server::domain::langganan::LanggananPlay;
+    use takar_server::error::{KodeError, TakarError};
+    use takar_server::play::{MasaDepan, PemeriksaPlay};
+
+    /// Google Play tiruan: token → data langganan.
+    #[derive(Default)]
+    pub struct PlayPalsu {
+        pub data: Mutex<HashMap<String, LanggananPlay>>,
+        pub diakui: Mutex<Vec<String>>,
+    }
+
+    impl PemeriksaPlay for PlayPalsu {
+        fn periksa<'a>(&'a self, token: &'a str) -> MasaDepan<'a, LanggananPlay> {
+            Box::pin(async move {
+                self.data.lock().unwrap().get(token).cloned().ok_or_else(|| {
+                    TakarError::new(KodeError::PembelianTidakSah, "Pembelian tidak ditemukan")
+                })
+            })
+        }
+        fn akui<'a>(&'a self, _produk: &'a str, token: &'a str) -> MasaDepan<'a, ()> {
+            Box::pin(async move {
+                self.diakui.lock().unwrap().push(token.to_string());
+                Ok(())
+            })
+        }
+    }
+}
+
+#[sqlx::test]
+async fn langganan_google_play(pool: MySqlPool) {
+    use std::sync::Arc;
+    use takar_server::domain::langganan::LanggananPlay;
+
+    // Tanpa konfigurasi pembayaran → 503
+    let tanpa = siapkan(pool.clone()).await;
+    let (status, _) = kirim(
+        &tanpa,
+        "POST",
+        "/api/langganan/google",
+        Some(json!({ "produk_id": "takar_pro", "token_pembelian": "abc" })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+
+    let palsu = Arc::new(play_palsu::PlayPalsu::default());
+    let mut state = StateApp::new(
+        pool.clone(),
+        Konfigurasi { di_belakang_proxy: false, produk_pro: vec!["takar_pro".into()] },
+    );
+    state.play = Some(palsu.clone());
+    let dasar = Uji { app: router(state), token: None };
+    let ani = akun_baru(&dasar, "ani@takar.id").await;
+    let budi = akun_baru(&dasar, "budi@takar.id").await;
+    let id_ani = kirim(&ani, "GET", "/api/akun", None).await.1["id_tagihan"].as_str().unwrap().to_string();
+    let id_budi = kirim(&budi, "GET", "/api/akun", None).await.1["id_tagihan"].as_str().unwrap().to_string();
+    assert_ne!(id_ani, id_budi);
+
+    let langganan = |id: &str, status: &str, sampai: &str| LanggananPlay {
+        status: status.into(),
+        perlu_diakui: true,
+        id_akun: Some(id.into()),
+        item: vec![("takar_pro".into(), Some(sampai.into()))],
+    };
+    {
+        let mut d = palsu.data.lock().unwrap();
+        d.insert("token-ani".into(), langganan(&id_ani, "SUBSCRIPTION_STATE_ACTIVE", "2099-01-01T00:00:00Z"));
+        d.insert("token-habis".into(), langganan(&id_ani, "SUBSCRIPTION_STATE_EXPIRED", "2020-01-01T00:00:00Z"));
+    }
+    let beli = |token: &str, produk: &str| json!({ "produk_id": produk, "token_pembelian": token });
+
+    // Produk lain / token aneh / tidak dikenal ditolak
+    for body in [beli("token-ani", "produk_lain"), beli("../../x", "takar_pro"), beli("tidak-ada", "takar_pro"), beli("token-habis", "takar_pro")] {
+        let (status, e) = kirim(&ani, "POST", "/api/langganan/google", Some(body.clone())).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{body} {e}");
+    }
+    // Budi memakai token milik Ani → ditolak, Budi tetap gratis
+    let (status, e) = kirim(&budi, "POST", "/api/langganan/google", Some(beli("token-ani", "takar_pro"))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+    assert_eq!(kirim(&budi, "GET", "/api/akun", None).await.1["pro"], false);
+
+    // Ani memakai tokennya sendiri → Pro sampai tanggal dari Google, dan di-acknowledge
+    let (status, a) = kirim(&ani, "POST", "/api/langganan/google", Some(beli("token-ani", "takar_pro"))).await;
+    assert_eq!(status, StatusCode::OK, "{a}");
+    assert_eq!(a["pro"], true);
+    assert_eq!(a["pro_sampai"], "2099-01-01T00:00:00Z");
+    assert_eq!(palsu.diakui.lock().unwrap().as_slice(), ["token-ani"]);
+    // Mengirim ulang token yang sama tidak masalah (idempoten)
+    let (status, _) = kirim(&ani, "POST", "/api/langganan/google", Some(beli("token-ani", "takar_pro"))).await;
+    assert_eq!(status, StatusCode::OK);
+    let jumlah: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM langganan").fetch_one(&pool).await.unwrap();
+    assert_eq!(jumlah, 1);
 }

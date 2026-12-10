@@ -846,3 +846,61 @@ class HasilPulih {
   final int resep;
   final int channel;
 }
+
+/// Akun yang sedang masuk & status paketnya (`GET /api/akun`).
+class Akun {
+  const Akun({
+    required this.email,
+    required this.namaUsaha,
+    required this.pro,
+    required this.proSampai,
+    required this.jumlahResep,
+    required this.batasResep,
+    required this.hariRiwayat,
+    required this.idTagihan,
+  });
+
+  final String email;
+  final String namaUsaha;
+  final bool pro;
+  final DateTime? proSampai;
+  final int jumlahResep;
+
+  /// `null` = tanpa batas (Pro).
+  final int? batasResep;
+
+  /// `null` = riwayat harga lengkap (Pro).
+  final int? hariRiwayat;
+
+  /// Diberikan ke Google Play sebagai `obfuscatedAccountId` saat membeli.
+  final String idTagihan;
+
+  /// Masih boleh menambah resep?
+  bool get bisaTambahResep => batasResep == null || jumlahResep < batasResep!;
+
+  factory Akun.fromJson(Map<String, dynamic> j) => Akun(
+    email: j['email'] as String,
+    namaUsaha: j['nama_usaha'] as String? ?? '',
+    pro: j['pro'] as bool,
+    proSampai: j['pro_sampai'] == null
+        ? null
+        : DateTime.parse(j['pro_sampai'] as String),
+    jumlahResep: (j['jumlah_resep'] as num).toInt(),
+    batasResep: (j['batas_resep'] as num?)?.toInt(),
+    hariRiwayat: (j['hari_riwayat'] as num?)?.toInt(),
+    idTagihan: j['id_tagihan'] as String,
+  );
+}
+
+/// Hasil daftar / masuk: token sesi + data akun.
+class HasilMasuk {
+  const HasilMasuk({required this.token, required this.akun});
+
+  final String token;
+  final Akun akun;
+
+  factory HasilMasuk.fromJson(Map<String, dynamic> j) => HasilMasuk(
+    token: j['token'] as String,
+    akun: Akun.fromJson(j['akun'] as Map<String, dynamic>),
+  );
+}

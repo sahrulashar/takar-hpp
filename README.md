@@ -46,6 +46,14 @@ flutter run
 Lihat [PANDUAN-INSTAL.md](PANDUAN-INSTAL.md): build APK per-ABI, server lewat Wi-Fi,
 backup/pulihkan data, dan kunci rilis.
 
+## Akun & Pro (Fase 7)
+
+Semua endpoint data butuh `Authorization: Bearer <token>` dari `POST /api/akun/daftar`
+atau `/api/akun/masuk`. Paket gratis 5 resep; Pro lewat Google Play
+(`POST /api/langganan/google`, diverifikasi server ke Google) atau perintah admin
+`cargo run -- pro <email> <hari>`. Data lama: `cargo run -- tautkan <email> 1`.
+Detail & deploy Docker: lihat [PANDUAN-INSTAL.md](PANDUAN-INSTAL.md) bagian 8–9.
+
 ## Test
 ```powershell
 cd server

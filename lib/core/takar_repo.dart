@@ -3,6 +3,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'alamat_server.dart';
 import 'api_client.dart';
 import 'model.dart';
+import 'sesi.dart';
 
 /// Semua panggilan ke server Takar, dengan hasil bertipe.
 class TakarRepo {
@@ -134,6 +135,46 @@ class TakarRepo {
   /// Cek server bisa dihubungi.
   Future<void> kesehatan() => _api.get('/kesehatan');
 
+  // ---- Akun & langganan ----
+
+  Future<HasilMasuk> daftar(String email, String sandi, String namaUsaha) async =>
+      HasilMasuk.fromJson(
+        await _api.post('/akun/daftar', {
+          'email': email,
+          'sandi': sandi,
+          'nama_usaha': namaUsaha,
+        }) as Map<String, dynamic>,
+      );
+
+  Future<HasilMasuk> masuk(String email, String sandi) async =>
+      HasilMasuk.fromJson(
+        await _api.post('/akun/masuk', {'email': email, 'sandi': sandi})
+            as Map<String, dynamic>,
+      );
+
+  Future<void> keluar() => _api.post('/akun/keluar', const <String, Object>{});
+
+  Future<Akun> akun() async =>
+      Akun.fromJson(await _api.get('/akun') as Map<String, dynamic>);
+
+  Future<void> gantiSandi(String lama, String baru) =>
+      _api.put('/akun/sandi', {'sandi_lama': lama, 'sandi_baru': baru});
+
+  Future<void> hapusAkun(String sandi) =>
+      _api.post('/akun/hapus', {'sandi': sandi});
+
+  /// Kirim token pembelian Google Play ke server untuk diperiksa ke Google.
+  Future<Akun> verifikasiLangganan(String produkId, String tokenPembelian) async =>
+      Akun.fromJson(
+        await _api.post('/langganan/google', {
+          'produk_id': produkId,
+          'token_pembelian': tokenPembelian,
+        }) as Map<String, dynamic>,
+      );
+
+  /// Kartu resep PDF (khusus Pro).
+  Future<List<int>> pdfResep(int id) => _api.getBerkas('/resep/$id/pdf');
+
   /// Seluruh data usaha sebagai isi berkas cadangan (JSON).
   Future<Map<String, dynamic>> cadangan() async =>
       await _api.get('/cadangan') as Map<String, dynamic>;
@@ -146,7 +187,25 @@ class TakarRepo {
 }
 
 final repoProvider = Provider<TakarRepo>(
-  (ref) => TakarRepo(ApiClient(alamat: ref.watch(alamatServerProvider))),
+  (ref) => TakarRepo(
+    ApiClient(
+      alamat: ref.watch(alamatServerProvider),
+      token: ref.watch(sesiProvider),
+      // Sesi ditolak server → hapus token; router lalu membuka halaman masuk.
+      saatBelumMasuk: () => ref.read(sesiProvider.notifier).lupakan(),
+    ),
+  ),
+);
+
+/// Akun yang sedang masuk & status Pro-nya.
+final akunProvider = FutureProvider<Akun>(
+  (ref) => ref.watch(repoProvider).akun(),
+);
+
+/// SATU-SATUNYA titik cek Pro di aplikasi. Selama akun belum termuat: dianggap gratis.
+/// (Batas sebenarnya tetap dijaga server; ini hanya untuk tampilan.)
+final isProProvider = Provider<bool>(
+  (ref) => ref.watch(akunProvider).value?.pro ?? false,
 );
 
 final referensiProvider = FutureProvider<Referensi>(
@@ -200,6 +259,7 @@ final daftarChannelProvider = FutureProvider<List<Channel>>(
 /// Dipanggil setelah bahan/resep/pengaturan berubah: harga bahan, margin, dan komisi
 /// memengaruhi HPP & status semua resep.
 void segarkanData(WidgetRef ref) {
+  ref.invalidate(akunProvider);
   ref.invalidate(daftarBahanProvider);
   ref.invalidate(daftarResepProvider);
   ref.invalidate(resepProvider);
