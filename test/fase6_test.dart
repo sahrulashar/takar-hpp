@@ -9,10 +9,12 @@ import 'package:takar/core/alamat_server.dart';
 import 'package:takar/core/desain.dart';
 import 'package:takar/core/takar_repo.dart';
 import 'package:takar/features/pengaturan/cadangan.dart';
+import 'package:takar/features/pengaturan/pengaturan_akun_page.dart';
 import 'package:takar/features/pengaturan/pengaturan_page.dart';
 
 import 'fase4_test.dart' show ServerTiruan;
 import 'fase5_test.dart' show pengaturan;
+import 'fase7_test.dart' show akunJson;
 
 final cadanganContoh = <String, Object?>{
   'format': 'takar-cadangan',
@@ -125,6 +127,28 @@ void main() {
     expect(isi['nama_usaha'], 'Kue Bu Ani');
     expect(num.parse('${isi['target_margin_persen']}'), greaterThan(40));
     expect(find.text('Pengaturan disimpan'), findsOneWidget);
+  });
+
+  testWidgets('pengaturan: akun, Pro, server, hapus akun', (tester) async {
+    final server = ServerTiruan({'GET /akun': akunJson()});
+    await tester.pumpWidget(
+      ProviderScope(
+        retry: (_, _) => null,
+        overrides: [repoProvider.overrideWithValue(server.repo)],
+        child: const MaterialApp(home: PengaturanAkunPage()),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('Pengaturan'), findsOneWidget);
+    expect(find.text('ani@takar.id'), findsOneWidget);
+    expect(find.text('Upgrade ke Pro'), findsOneWidget);
+    expect(find.text('Ganti kata sandi'), findsOneWidget);
+    expect(find.text('Verifikasi email'), findsNothing);
+    await tester.scrollUntilVisible(find.text('Alamat server'), 200);
+    expect(find.text('Alamat server'), findsOneWidget);
+    await tester.scrollUntilVisible(find.text('Hapus akun & semua data'), 200);
+    expect(find.text('Hapus akun & semua data'), findsOneWidget);
   });
 
   testWidgets('backup data: berkas JSON dibagikan', (tester) async {

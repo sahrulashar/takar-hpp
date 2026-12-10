@@ -1,4 +1,5 @@
 import '../akun/pro_page.dart';
+
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -15,6 +16,7 @@ import '../../core/api_client.dart';
 import '../../core/desain.dart';
 import '../../core/takar_repo.dart';
 import '../../core/widgets.dart';
+import 'menu.dart';
 
 /// Kirim berkas ke aplikasi lain (WhatsApp, Drive, Simpan ke perangkat, ...).
 typedef BagikanBerkas = Future<void> Function(Uint8List isi, String nama);
@@ -202,19 +204,19 @@ class _Tombol extends StatelessWidget {
 /// Baris "Alamat server" + dialog untuk menggantinya.
 /// Dialog ganti alamat server, lalu cek koneksinya.
 Future<void> ubahAlamatServer(BuildContext context, WidgetRef ref) async {
-    final sekarang = ref.read(alamatServerProvider);
-    final hasil = await showDialog<String>(
-      context: context,
-      builder: (_) => _DialogAlamat(awal: sekarang),
-    );
-    if (hasil == null || !context.mounted) return;
-    await ref.read(alamatServerProvider.notifier).ganti(hasil);
-    try {
-      await ref.read(repoProvider).kesehatan();
-      if (context.mounted) tampilkanPesan(context, 'Terhubung ke server');
-    } catch (e) {
-      if (context.mounted) tampilkanPesan(context, pesanGalat(e), galat: true);
-    }
+  final sekarang = ref.read(alamatServerProvider);
+  final hasil = await showDialog<String>(
+    context: context,
+    builder: (_) => _DialogAlamat(awal: sekarang),
+  );
+  if (hasil == null || !context.mounted) return;
+  await ref.read(alamatServerProvider.notifier).ganti(hasil);
+  try {
+    await ref.read(repoProvider).kesehatan();
+    if (context.mounted) tampilkanPesan(context, 'Terhubung ke server');
+  } catch (e) {
+    if (context.mounted) tampilkanPesan(context, pesanGalat(e), galat: true);
+  }
 }
 
 class BarisAlamatServer extends ConsumerWidget {
@@ -223,14 +225,16 @@ class BarisAlamatServer extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final alamat = ref.watch(alamatServerProvider);
-    return Card(
-      child: ListTile(
-        leading: const Icon(LucideIcons.server),
-        title: const Text('Alamat server'),
-        subtitle: Text(alamat),
-        trailing: const Icon(LucideIcons.chevronRight),
-        onTap: () => ubahAlamatServer(context, ref),
-      ),
+    return KartuMenu(
+      children: [
+        BarisMenu(
+          ikon: LucideIcons.server,
+          warna: TileWarna.netral,
+          judul: 'Alamat server',
+          keterangan: alamat,
+          onTap: () => ubahAlamatServer(context, ref),
+        ),
+      ],
     );
   }
 }

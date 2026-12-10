@@ -5,13 +5,19 @@ import 'package:intl/intl.dart';
 import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/theme.dart';
+import '../../core/desain.dart';
 import '../../core/sesi.dart';
 import '../../core/takar_repo.dart';
 import '../../core/widgets.dart';
+import '../pengaturan/menu.dart';
 
-/// Bagian "Akun" di Pengaturan.
+/// Bagian "Akun" di halaman Pengaturan: profil, Pro, keamanan, tentang,
+/// dan hapus akun. [tambahan] disisipkan sebelum "Hapus akun".
 class BagianAkun extends ConsumerWidget {
-  const BagianAkun({super.key});
+  const BagianAkun({super.key, this.tambahan});
+
+  final Widget? tambahan;
 
   Future<void> _keluar(BuildContext context, WidgetRef ref) async {
     final ya = await konfirmasi(
@@ -77,84 +83,198 @@ class BagianAkun extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        const JudulBagian('Akun'),
-        Card(
-          child: Column(
+        _KartuProfil(
+          email: a?.email ?? '-',
+          status: status,
+          onMuatUlang: a == null && akun.hasError
+              ? () => ref.invalidate(akunProvider)
+              : null,
+        ),
+        if (a != null && !a.emailTerverifikasi) ...[
+          const SizedBox(height: 10),
+          KartuMenu(
             children: [
-              ListTile(
-                leading: const Icon(LucideIcons.circleUser),
-                title: Text(a?.email ?? '-'),
-                subtitle: Text(status),
-                trailing: a == null && akun.hasError
-                    ? IconButton(
-                        tooltip: 'Muat ulang akun',
-                        onPressed: () => ref.invalidate(akunProvider),
-                        icon: const Icon(LucideIcons.refreshCw),
-                      )
-                    : null,
-              ),
-              if (a != null && !a.emailTerverifikasi) ...[
-                const Divider(height: 1),
-                ListTile(
-                  leading: Icon(
-                    LucideIcons.mailWarning,
-                    color: Theme.of(context).colorScheme.error,
-                  ),
-                  title: const Text('Verifikasi email'),
-                  subtitle: const Text(
+              BarisMenu(
+                ikon: LucideIcons.mailWarning,
+                warna: TileWarna.oranye,
+                judul: 'Verifikasi email',
+                keterangan:
                     'Supaya akunmu bisa dipulihkan jika lupa kata sandi',
-                  ),
-                  trailing: const Icon(LucideIcons.chevronRight),
-                  onTap: () => _verifikasi(context, ref, a.email),
-                ),
-              ],
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(LucideIcons.sparkles),
-                title: Text(
-                  a?.pro == true ? 'Langganan Pro' : 'Upgrade ke Pro',
-                ),
-                trailing: const Icon(LucideIcons.chevronRight),
-                onTap: () => context.push('/pro'),
-              ),
-              if (a?.admin == true) ...[
-                const Divider(height: 1),
-                ListTile(
-                  leading: const Icon(LucideIcons.shieldCheck),
-                  title: const Text('Admin'),
-                  subtitle: const Text('Pengguna, laporan galat, jejak admin'),
-                  trailing: const Icon(LucideIcons.chevronRight),
-                  onTap: () => context.push('/admin'),
-                ),
-              ],
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(LucideIcons.keyRound),
-                title: const Text('Ganti kata sandi'),
-                onTap: a == null ? null : () => _gantiSandi(context, ref),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: const Icon(LucideIcons.logOut),
-                title: const Text('Keluar'),
-                onTap: () => _keluar(context, ref),
-              ),
-              const Divider(height: 1),
-              ListTile(
-                leading: Icon(
-                  LucideIcons.trash2,
-                  color: Theme.of(context).colorScheme.error,
-                ),
-                title: Text(
-                  'Hapus akun & semua data',
-                  style: TextStyle(color: Theme.of(context).colorScheme.error),
-                ),
-                onTap: a == null ? null : () => _hapus(context, ref),
+                onTap: () => _verifikasi(context, ref, a.email),
               ),
             ],
           ),
+        ],
+        const SizedBox(height: 10),
+        _KartuPro(pro: a?.pro == true, status: status),
+        const JudulMenu('Akun'),
+        KartuMenu(
+          children: [
+            BarisMenu(
+              ikon: LucideIcons.keyRound,
+              warna: TileWarna.biru,
+              judul: 'Ganti kata sandi',
+              onTap: a == null ? null : () => _gantiSandi(context, ref),
+            ),
+            if (a?.admin == true)
+              BarisMenu(
+                ikon: LucideIcons.shieldCheck,
+                warna: TileWarna.ungu,
+                judul: 'Admin',
+                keterangan: 'Pengguna, laporan galat, jejak admin',
+                onTap: () => context.push('/admin'),
+              ),
+            BarisMenu(
+              ikon: LucideIcons.logOut,
+              warna: TileWarna.netral,
+              judul: 'Keluar',
+              ikonKanan: null,
+              onTap: () => _keluar(context, ref),
+            ),
+          ],
+        ),
+        ?tambahan,
+        const SizedBox(height: 20),
+        KartuMenu(
+          children: [
+            BarisMenu(
+              ikon: LucideIcons.trash2,
+              warna: TileWarna.merah,
+              judul: 'Hapus akun & semua data',
+              warnaJudul: TileWarna.merah.ikon,
+              ikonKanan: null,
+              onTap: a == null ? null : () => _hapus(context, ref),
+            ),
+          ],
         ),
       ],
+    );
+  }
+}
+
+/// Kartu putih: ikon akun, email, status paket.
+class _KartuProfil extends StatelessWidget {
+  const _KartuProfil({
+    required this.email,
+    required this.status,
+    required this.onMuatUlang,
+  });
+
+  final String email;
+  final String status;
+  final VoidCallback? onMuatUlang;
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.all(14),
+      decoration: BoxDecoration(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(22),
+      ),
+      child: Row(
+        children: [
+          const IconTile(
+            ikon: LucideIcons.circleUser,
+            warna: TileWarna.lime,
+            ukuran: 44,
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  email,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: gayaTeks(size: 15, weight: FontWeight.w700),
+                ),
+                Text(status, style: gayaTeks(size: 12, color: AppColors.muted)),
+              ],
+            ),
+          ),
+          if (onMuatUlang != null)
+            Tekan(
+              label: 'Muat ulang akun',
+              onTap: onMuatUlang,
+              child: const Padding(
+                padding: EdgeInsets.all(8),
+                child: Icon(
+                  LucideIcons.refreshCw,
+                  size: 18,
+                  color: AppColors.muted,
+                ),
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+}
+
+/// Kartu gelap ajakan Pro (atau status langganan bagi pengguna Pro).
+class _KartuPro extends StatelessWidget {
+  const _KartuPro({required this.pro, required this.status});
+
+  final bool pro;
+  final String status;
+
+  @override
+  Widget build(BuildContext context) {
+    final judul = pro ? 'Langganan Pro' : 'Upgrade ke Pro';
+    return Tekan(
+      label: judul,
+      onTap: () => context.push('/pro'),
+      child: Container(
+        padding: const EdgeInsets.all(14),
+        decoration: BoxDecoration(
+          color: AppColors.ink,
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Row(
+          children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(
+                color: AppColors.lime,
+                borderRadius: BorderRadius.circular(13),
+              ),
+              child: const Icon(
+                LucideIcons.sparkles,
+                size: 19,
+                color: AppColors.ink,
+              ),
+            ),
+            const SizedBox(width: 12),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    judul,
+                    style: gayaTeks(
+                      size: 15,
+                      weight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
+                  ),
+                  Text(
+                    pro ? status : 'Lihat paket dan harganya',
+                    style: gayaTeks(size: 12, color: AppColors.onInkMuted),
+                  ),
+                ],
+              ),
+            ),
+            const Icon(
+              LucideIcons.chevronRight,
+              size: 18,
+              color: AppColors.lime,
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

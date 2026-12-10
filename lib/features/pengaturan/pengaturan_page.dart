@@ -11,8 +11,11 @@ import '../../core/input_angka.dart';
 import '../../core/model.dart';
 import '../../core/takar_repo.dart';
 import '../../core/widgets.dart';
-import '../akun/bagian_akun.dart';
+
+import 'package:go_router/go_router.dart';
+
 import 'cadangan.dart';
+import 'menu.dart';
 
 /// Tab "Lainnya": profil usaha, hitungan (target untung, pembulatan,
 /// biaya tetap), channel jual & komisi, backup, akun, dan alamat server.
@@ -93,13 +96,36 @@ class _Isi extends ConsumerWidget {
     return ListView(
       padding: EdgeInsets.fromLTRB(20, 20, 20, 24 + ruangBawah(context)),
       children: [
-        Semantics(
-          header: true,
-          child: Text('Lainnya', style: gayaJudul(size: 30)),
+        Row(
+          children: [
+            Expanded(
+              child: Semantics(
+                header: true,
+                child: Text('Lainnya', style: gayaJudul(size: 30)),
+              ),
+            ),
+            Tekan(
+              label: 'Pengaturan',
+              onTap: () => context.push('/pengaturan/akun'),
+              child: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(
+                  color: AppColors.card,
+                  borderRadius: BorderRadius.circular(14),
+                ),
+                child: const Icon(
+                  LucideIcons.settings,
+                  size: 20,
+                  color: AppColors.ink,
+                ),
+              ),
+            ),
+          ],
         ),
         const SizedBox(height: 16),
         _KartuUsaha(p),
-        const _Judul('Hitungan'),
+        const JudulMenu('Hitungan'),
         _KartuHitungan(p),
         const _BagianChannel(),
         const SizedBox(height: 16),
@@ -110,42 +136,7 @@ class _Isi extends ConsumerWidget {
           'satu berkas. Simpan di Google Drive atau kirim ke WhatsApp sendiri.',
           style: gayaTeks(size: 12, color: AppColors.muted),
         ),
-        const BagianAkun(),
-        const SizedBox(height: 8),
-        const BarisAlamatServer(),
       ],
-    );
-  }
-}
-
-class _Judul extends StatelessWidget {
-  const _Judul(this.teks, {this.aksi});
-
-  final String teks;
-  final Widget? aksi;
-
-  @override
-  Widget build(BuildContext context) {
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(0, 20, 0, 10),
-      child: Row(
-        children: [
-          Expanded(
-            child: Semantics(
-              header: true,
-              child: Text(
-                teks,
-                style: gayaTeks(
-                  size: 14,
-                  weight: FontWeight.w600,
-                  color: AppColors.muted,
-                ),
-              ),
-            ),
-          ),
-          ?aksi,
-        ],
-      ),
     );
   }
 }
@@ -248,118 +239,57 @@ class _KartuHitungan extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    Widget garis() => const Divider(
-      height: 1,
-      thickness: 1,
-      indent: 12,
-      endIndent: 12,
-      color: AppColors.neutralTile,
-    );
-    return Container(
-      decoration: BoxDecoration(
-        color: AppColors.card,
-        borderRadius: BorderRadius.circular(22),
-      ),
-      child: Column(
-        children: [
-          _BarisHitungan(
-            ikon: LucideIcons.trendingUp,
-            warna: TileWarna.lime,
-            judul: 'Target untung',
-            nilai: formatPersen(p.targetMarginPersen),
-            onTap: () async {
-              final v = await _lembar<double>(
-                context,
-                _LembarTarget(awal: p.targetMarginPersen),
-              );
-              if (v == null || v == p.targetMarginPersen || !context.mounted) {
-                return;
-              }
-              await _simpan(context, ref, p.copyWith(targetMarginPersen: v));
-            },
-          ),
-          garis(),
-          _BarisHitungan(
-            ikon: LucideIcons.circleDollarSign,
-            warna: TileWarna.biru,
-            judul: 'Pembulatan harga',
-            nilai: formatRupiah(p.pembulatan),
-            onTap: () async {
-              final v = await _lembar<int>(
-                context,
-                _LembarPembulatan(awal: p.pembulatan),
-              );
-              if (v == null || v == p.pembulatan || !context.mounted) return;
-              await _simpan(context, ref, p.copyWith(pembulatan: v));
-            },
-          ),
-          garis(),
-          _BarisHitungan(
-            ikon: LucideIcons.house,
-            warna: TileWarna.ungu,
-            judul: 'Biaya tetap / bulan',
-            nilai: p.biayaTetapBulanan == 0
-                ? 'Belum diisi'
-                : _rupiahRingkas(p.biayaTetapBulanan),
-            onTap: () async {
-              final v = await _lembar<int>(
-                context,
-                _LembarBiayaTetap(awal: p.biayaTetapBulanan),
-              );
-              if (v == null || v == p.biayaTetapBulanan || !context.mounted) {
-                return;
-              }
-              await _simpan(context, ref, p.copyWith(biayaTetapBulanan: v));
-            },
-          ),
-        ],
-      ),
-    );
-  }
-}
-
-class _BarisHitungan extends StatelessWidget {
-  const _BarisHitungan({
-    required this.ikon,
-    required this.warna,
-    required this.judul,
-    required this.nilai,
-    required this.onTap,
-  });
-
-  final IconData ikon;
-  final TileWarna warna;
-  final String judul;
-  final String nilai;
-  final VoidCallback onTap;
-
-  @override
-  Widget build(BuildContext context) {
-    return Tekan(
-      label: '$judul $nilai',
-      onTap: onTap,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(12, 12, 12, 12),
-        child: Row(
-          children: [
-            IconTile(ikon: ikon, warna: warna, ukuran: 32),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Text(
-                judul,
-                style: gayaTeks(size: 15, weight: FontWeight.w500),
-              ),
-            ),
-            Text(nilai, style: gayaTeks(size: 15, weight: FontWeight.w700)),
-            const SizedBox(width: 6),
-            const Icon(
-              LucideIcons.chevronRight,
-              size: 18,
-              color: AppColors.muted,
-            ),
-          ],
+    return KartuMenu(
+      children: [
+        BarisMenu(
+          ikon: LucideIcons.trendingUp,
+          warna: TileWarna.lime,
+          judul: 'Target untung',
+          nilai: formatPersen(p.targetMarginPersen),
+          onTap: () async {
+            final v = await _lembar<double>(
+              context,
+              _LembarTarget(awal: p.targetMarginPersen),
+            );
+            if (v == null || v == p.targetMarginPersen || !context.mounted) {
+              return;
+            }
+            await _simpan(context, ref, p.copyWith(targetMarginPersen: v));
+          },
         ),
-      ),
+        BarisMenu(
+          ikon: LucideIcons.circleDollarSign,
+          warna: TileWarna.biru,
+          judul: 'Pembulatan harga',
+          nilai: formatRupiah(p.pembulatan),
+          onTap: () async {
+            final v = await _lembar<int>(
+              context,
+              _LembarPembulatan(awal: p.pembulatan),
+            );
+            if (v == null || v == p.pembulatan || !context.mounted) return;
+            await _simpan(context, ref, p.copyWith(pembulatan: v));
+          },
+        ),
+        BarisMenu(
+          ikon: LucideIcons.house,
+          warna: TileWarna.ungu,
+          judul: 'Biaya tetap / bulan',
+          nilai: p.biayaTetapBulanan == 0
+              ? 'Belum diisi'
+              : _rupiahRingkas(p.biayaTetapBulanan),
+          onTap: () async {
+            final v = await _lembar<int>(
+              context,
+              _LembarBiayaTetap(awal: p.biayaTetapBulanan),
+            );
+            if (v == null || v == p.biayaTetapBulanan || !context.mounted) {
+              return;
+            }
+            await _simpan(context, ref, p.copyWith(biayaTetapBulanan: v));
+          },
+        ),
+      ],
     );
   }
 }
@@ -724,7 +654,7 @@ class _BagianChannel extends ConsumerWidget {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
-        _Judul(
+        JudulMenu(
           'Channel jual dan komisi',
           aksi: Tekan(
             label: 'Tambah channel',

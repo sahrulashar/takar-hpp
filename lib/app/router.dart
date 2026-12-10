@@ -14,6 +14,7 @@ import '../features/bahan/harga_pasar_page.dart';
 import '../features/beranda/beranda_page.dart';
 import '../features/onboarding/mulai_page.dart';
 import '../features/onboarding/onboarding_page.dart';
+import '../features/pengaturan/pengaturan_akun_page.dart';
 import '../features/pengaturan/pengaturan_page.dart';
 import '../features/resep/resep_detail_page.dart';
 import '../features/resep/resep_editor_page.dart';
@@ -54,89 +55,96 @@ final routerProvider = Provider<GoRouter>((ref) {
 });
 
 final _rute = <RouteBase>[
-    GoRoute(path: '/masuk', builder: (_, _) => const MasukPage()),
-    GoRoute(path: '/pro', builder: (_, _) => const ProPage()),
-    GoRoute(path: '/admin', builder: (_, _) => const AdminPage()),
-    GoRoute(path: '/', builder: (_, _) => const MulaiPage()),
-    GoRoute(path: '/onboarding', builder: (_, _) => const OnboardingPage()),
-    GoRoute(
-      path: '/balik-modal',
-      builder: (_, s) => BalikModalPage(resepId: _idQuery(s, 'resep')),
-    ),
-    GoRoute(
-      path: '/simulasi',
-      builder: (_, s) => SimulasiPage(bahanId: _idQuery(s, 'bahan')),
-    ),
-    StatefulShellRoute.indexedStack(
-      builder: (_, _, shell) => BerandaShell(shell: shell),
-      branches: [
-        StatefulShellBranch(
-          routes: [
-            GoRoute(path: '/beranda', builder: (_, _) => const BerandaPage()),
-          ],
-        ),
-        StatefulShellBranch(
-          routes: [
-            GoRoute(
-              path: '/resep',
-              builder: (_, _) => const ResepPage(),
-              routes: [
-                GoRoute(
-                  path: 'baru',
-                  parentNavigatorKey: _kunciAkar,
-                  builder: (_, _) => const ResepEditorPage(),
-                ),
-                GoRoute(
-                  path: ':id',
-                  parentNavigatorKey: _kunciAkar,
-                  builder: (_, s) => ResepDetailPage(id: _id(s)),
-                  routes: [
-                    GoRoute(
-                      path: 'ubah',
-                      parentNavigatorKey: _kunciAkar,
-                      builder: (_, s) => ResepEditorPage(id: _id(s)),
-                    ),
-                  ],
-                ),
-              ],
-            ),
-          ],
-        ),
-        StatefulShellBranch(
-          routes: [
-            GoRoute(
-              path: '/bahan',
-              builder: (_, _) => const BahanPage(),
-              routes: [
-                GoRoute(
-                  path: 'baru',
-                  parentNavigatorKey: _kunciAkar,
-                  builder: (_, _) => const BahanFormPage(),
-                ),
-                GoRoute(
-                  path: 'harga-pasar',
-                  parentNavigatorKey: _kunciAkar,
-                  builder: (_, _) => const HargaPasarPage(),
-                ),
-                GoRoute(
-                  path: ':id',
-                  parentNavigatorKey: _kunciAkar,
-                  builder: (_, s) => BahanFormPage(id: _id(s)),
-                ),
-              ],
-            ),
-          ],
-        ),
-        StatefulShellBranch(
-          routes: [
-            GoRoute(
-              path: '/pengaturan',
-              builder: (_, _) => const PengaturanPage(),
-            ),
-          ],
-        ),
-      ],
-    ),
+  GoRoute(path: '/masuk', builder: (_, _) => const MasukPage()),
+  GoRoute(path: '/pro', builder: (_, _) => const ProPage()),
+  GoRoute(path: '/admin', builder: (_, _) => const AdminPage()),
+  GoRoute(path: '/', builder: (_, _) => const MulaiPage()),
+  GoRoute(path: '/onboarding', builder: (_, _) => const OnboardingPage()),
+  GoRoute(
+    path: '/balik-modal',
+    builder: (_, s) => BalikModalPage(resepId: _idQuery(s, 'resep')),
+  ),
+  GoRoute(
+    path: '/simulasi',
+    builder: (_, s) => SimulasiPage(bahanId: _idQuery(s, 'bahan')),
+  ),
+  StatefulShellRoute.indexedStack(
+    builder: (_, _, shell) => BerandaShell(shell: shell),
+    branches: [
+      StatefulShellBranch(
+        routes: [
+          GoRoute(path: '/beranda', builder: (_, _) => const BerandaPage()),
+        ],
+      ),
+      StatefulShellBranch(
+        routes: [
+          GoRoute(
+            path: '/resep',
+            builder: (_, _) => const ResepPage(),
+            routes: [
+              GoRoute(
+                path: 'baru',
+                parentNavigatorKey: _kunciAkar,
+                builder: (_, _) => const ResepEditorPage(),
+              ),
+              GoRoute(
+                path: ':id',
+                parentNavigatorKey: _kunciAkar,
+                builder: (_, s) => ResepDetailPage(id: _id(s)),
+                routes: [
+                  GoRoute(
+                    path: 'ubah',
+                    parentNavigatorKey: _kunciAkar,
+                    builder: (_, s) => ResepEditorPage(id: _id(s)),
+                  ),
+                ],
+              ),
+            ],
+          ),
+        ],
+      ),
+      StatefulShellBranch(
+        routes: [
+          GoRoute(
+            path: '/bahan',
+            builder: (_, _) => const BahanPage(),
+            routes: [
+              GoRoute(
+                path: 'baru',
+                parentNavigatorKey: _kunciAkar,
+                builder: (_, _) => const BahanFormPage(),
+              ),
+              GoRoute(
+                path: 'harga-pasar',
+                parentNavigatorKey: _kunciAkar,
+                builder: (_, _) => const HargaPasarPage(),
+              ),
+              GoRoute(
+                path: ':id',
+                parentNavigatorKey: _kunciAkar,
+                builder: (_, s) => BahanFormPage(id: _id(s)),
+              ),
+            ],
+          ),
+        ],
+      ),
+      StatefulShellBranch(
+        routes: [
+          GoRoute(
+            path: '/pengaturan',
+            builder: (_, _) => const PengaturanPage(),
+            routes: [
+              GoRoute(
+                path: 'akun',
+                parentNavigatorKey: _kunciAkar,
+                builder: (_, _) => const PengaturanAkunPage(),
+              ),
+            ],
+          ),
+        ],
+      ),
+    ],
+  ),
 ];
 
 /// Kerangka dengan navigasi bawah melayang (design/layar/02-beranda.html):
