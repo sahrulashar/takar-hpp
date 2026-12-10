@@ -31,6 +31,7 @@ use tokio::sync::Semaphore;
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::timeout::TimeoutLayer;
 
+use crate::email::{EmailLog, PengirimEmail};
 use crate::error::{KodeError, TakarError};
 use crate::keamanan::PembatasPercobaan;
 use crate::play::PemeriksaPlay;
@@ -58,6 +59,8 @@ pub struct StateApp {
     pub antrean_hash: Arc<Semaphore>,
     /// Pemeriksa pembelian Google Play. `None` = pembayaran belum dikonfigurasi.
     pub play: Option<Arc<dyn PemeriksaPlay>>,
+    /// Pengirim email kode (lupa sandi & verifikasi). Bawaan: hanya dicatat di log.
+    pub email: Arc<dyn PengirimEmail>,
 }
 
 impl StateApp {
@@ -70,6 +73,7 @@ impl StateApp {
             pembatas_ip: Arc::new(PembatasPercobaan::new(30, jendela)),
             antrean_hash: Arc::new(Semaphore::new(4)),
             play: None,
+            email: Arc::new(EmailLog),
         }
     }
 }
@@ -91,6 +95,10 @@ pub fn router(state: StateApp) -> Router {
         .route("/akun/keluar", post(akun::keluar))
         .route("/akun/sandi", put(akun::ganti_sandi))
         .route("/akun/hapus", post(akun::hapus))
+        .route("/akun/lupa-sandi", post(akun::lupa_sandi))
+        .route("/akun/reset-sandi", post(akun::reset_sandi))
+        .route("/akun/verifikasi", post(akun::verifikasi))
+        .route("/akun/verifikasi/kirim", post(akun::kirim_verifikasi))
         .route("/langganan/google", post(langganan::google))
         .route("/dashboard", get(dashboard::dashboard))
         .route("/referensi", get(referensi::referensi))
@@ -183,6 +191,8 @@ impl IntoResponse for TakarError {
             KodeError::TerlaluBesar => StatusCode::PAYLOAD_TOO_LARGE,
             KodeError::KhususPro => StatusCode::PAYMENT_REQUIRED,
             KodeError::PembelianTidakSah => StatusCode::UNPROCESSABLE_ENTITY,
+            KodeError::KodeTidakSah => StatusCode::UNPROCESSABLE_ENTITY,
+            KodeError::EmailGagal => StatusCode::SERVICE_UNAVAILABLE,
             KodeError::PembayaranTidakTersedia => StatusCode::SERVICE_UNAVAILABLE,
         };
         (status, Json(self)).into_response()

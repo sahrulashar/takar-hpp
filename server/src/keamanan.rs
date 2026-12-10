@@ -116,6 +116,24 @@ pub fn buat_id_tagihan() -> String {
     acak::<16>().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Kode 6 angka acak (000000–999999) untuk email lupa sandi / verifikasi.
+/// Memakai rejection sampling supaya semua kode sama peluangnya.
+pub fn buat_kode() -> String {
+    const BATAS: u32 = u32::MAX - (u32::MAX % 1_000_000);
+    loop {
+        let n = u32::from_le_bytes(acak::<4>());
+        if n < BATAS {
+            return format!("{:06}", n % 1_000_000);
+        }
+    }
+}
+
+/// Hash kode email: diikat ke pengguna & tujuan, supaya kode untuk satu keperluan
+/// tidak bisa dipakai untuk keperluan lain.
+pub fn hash_kode(pengguna_id: i64, tujuan: &str, kode: &str) -> [u8; 32] {
+    Sha256::digest(format!("takar-kode:{pengguna_id}:{tujuan}:{}", kode.trim()).as_bytes()).into()
+}
+
 /// Pembatas percobaan gagal per kunci (email atau IP) dalam satu jendela waktu.
 pub struct PembatasPercobaan {
     maks: u32,
@@ -170,6 +188,18 @@ impl PembatasPercobaan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn kode_enam_angka_dan_hash_terikat_tujuan() {
+        for _ in 0..200 {
+            let k = buat_kode();
+            assert_eq!(k.len(), 6);
+            assert!(k.bytes().all(|b| b.is_ascii_digit()));
+        }
+        assert_eq!(hash_kode(1, "RESET", "123456"), hash_kode(1, "RESET", " 123456 "));
+        assert_ne!(hash_kode(1, "RESET", "123456"), hash_kode(1, "VERIFIKASI", "123456"));
+        assert_ne!(hash_kode(1, "RESET", "123456"), hash_kode(2, "RESET", "123456"));
+    }
 
     #[test]
     fn email_dirapikan_dan_divalidasi() {

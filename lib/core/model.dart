@@ -858,6 +858,7 @@ class Akun {
     required this.batasResep,
     required this.hariRiwayat,
     required this.idTagihan,
+    this.emailTerverifikasi = true,
   });
 
   final String email;
@@ -875,6 +876,9 @@ class Akun {
   /// Diberikan ke Google Play sebagai `obfuscatedAccountId` saat membeli.
   final String idTagihan;
 
+  /// Email sudah diverifikasi lewat kode (dipakai untuk memulihkan akun).
+  final bool emailTerverifikasi;
+
   /// Masih boleh menambah resep?
   bool get bisaTambahResep => batasResep == null || jumlahResep < batasResep!;
 
@@ -889,6 +893,8 @@ class Akun {
     batasResep: (j['batas_resep'] as num?)?.toInt(),
     hariRiwayat: (j['hari_riwayat'] as num?)?.toInt(),
     idTagihan: j['id_tagihan'] as String,
+    // Server lama belum punya kolom ini: jangan tampilkan ajakan verifikasi.
+    emailTerverifikasi: j['email_terverifikasi'] as bool? ?? true,
   );
 }
 

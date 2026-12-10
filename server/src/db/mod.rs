@@ -7,6 +7,7 @@ pub mod cadangan;
 pub mod akun;
 pub mod channel;
 pub mod katalog;
+pub mod kode_email;
 pub mod resep;
 pub mod usaha;
 

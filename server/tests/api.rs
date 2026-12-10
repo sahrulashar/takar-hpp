@@ -1291,3 +1291,188 @@ async fn data_contoh_lengkap_dan_bisa_diulang(pool: MySqlPool) {
     let r = takar_server::contoh::isi(&pool, usaha).await.unwrap();
     assert_eq!((r.bahan, r.resep, r.biaya_tetap_diisi), (0, 0, false));
 }
+
+mod email_palsu {
+    use std::sync::Mutex;
+
+    use takar_server::email::{Email, PengirimEmail};
+    use takar_server::play::MasaDepan;
+
+    /// Kotak keluar tiruan: email disimpan di memori.
+    #[derive(Default)]
+    pub struct EmailPalsu {
+        pub terkirim: Mutex<Vec<Email>>,
+    }
+
+    impl PengirimEmail for EmailPalsu {
+        fn kirim<'a>(&'a self, email: &'a Email) -> MasaDepan<'a, ()> {
+            Box::pin(async move {
+                self.terkirim.lock().unwrap().push(email.clone());
+                Ok(())
+            })
+        }
+    }
+}
+
+/// Router dengan kotak keluar tiruan + akun `uji@takar.id` yang sudah masuk.
+async fn siapkan_email(pool: MySqlPool) -> (Uji, std::sync::Arc<email_palsu::EmailPalsu>) {
+    let kotak = std::sync::Arc::new(email_palsu::EmailPalsu::default());
+    let mut state = StateApp::new(pool, Konfigurasi::default());
+    state.email = kotak.clone();
+    let app = akun_baru(&Uji { app: router(state), token: None }, "uji@takar.id").await;
+    (app, kotak)
+}
+
+/// Tunggu email ke-`n` (dikirim di latar) lalu ambil kode 6 angka dari subjeknya.
+async fn kode_ke(kotak: &email_palsu::EmailPalsu, n: usize) -> (String, String) {
+    for _ in 0..100 {
+        if let Some(e) = kotak.terkirim.lock().unwrap().get(n).cloned() {
+            let kode: String = e.subjek.chars().take(6).collect();
+            assert!(kode.bytes().all(|b| b.is_ascii_digit()), "{}", e.subjek);
+            assert!(e.isi.contains(&kode));
+            return (e.ke, kode);
+        }
+        tokio::time::sleep(std::time::Duration::from_millis(20)).await;
+    }
+    panic!("email ke-{n} tidak terkirim");
+}
+
+#[sqlx::test]
+async fn lupa_sandi_lalu_reset(pool: MySqlPool) {
+    let (app, kotak) = siapkan_email(pool.clone()).await;
+    // Email verifikasi otomatis saat daftar
+    let (ke, _) = kode_ke(&kotak, 0).await;
+    assert_eq!(ke, "uji@takar.id");
+
+    // Email tidak terdaftar: jawaban sama (204), tidak ada email
+    let (status, _) = kirim(&app.tamu(), "POST", "/api/akun/lupa-sandi", Some(json!({"email": "orang@lain.id"}))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (status, _) = kirim(&app.tamu(), "POST", "/api/akun/lupa-sandi", Some(json!({"email": " UJI@takar.id "}))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    let (ke, kode) = kode_ke(&kotak, 1).await;
+    assert_eq!(ke, "uji@takar.id");
+    assert!(kotak.terkirim.lock().unwrap()[1].subjek.contains("reset"));
+    assert_eq!(kotak.terkirim.lock().unwrap().len(), 2);
+
+    // Minta lagi dalam jeda 60 detik: tetap 204, tapi tidak ada email baru
+    let (status, _) = kirim(&app.tamu(), "POST", "/api/akun/lupa-sandi", Some(json!({"email": "uji@takar.id"}))).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+    assert_eq!(kotak.terkirim.lock().unwrap().len(), 2);
+
+    // Kode salah / format aneh / email lain → 422 dengan pesan sama
+    let salah = if kode == "000000" { "111111" } else { "000000" };
+    for (email, k) in [("uji@takar.id", salah), ("uji@takar.id", "12ab56"), ("orang@lain.id", kode.as_str())] {
+        let (status, b) = kirim(
+            &app.tamu(),
+            "POST",
+            "/api/akun/reset-sandi",
+            Some(json!({"email": email, "kode": k, "sandi_baru": "sandibaru123"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
+        assert_eq!(b["kode"], "KODE_TIDAK_SAH");
+    }
+    // Sandi baru terlalu pendek ditolak sebelum kode dipakai
+    let (status, _) = kirim(
+        &app.tamu(),
+        "POST",
+        "/api/akun/reset-sandi",
+        Some(json!({"email": "uji@takar.id", "kode": kode, "sandi_baru": "pendek"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Kode benar → langsung masuk dengan token baru; sesi lama dikeluarkan
+    let (status, b) = kirim(
+        &app.tamu(),
+        "POST",
+        "/api/akun/reset-sandi",
+        Some(json!({"email": "uji@takar.id", "kode": format!(" {kode} "), "sandi_baru": "sandibaru123"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{b}");
+    assert_eq!(b["akun"]["email_terverifikasi"], true);
+    let baru = app.dengan_token(b["token"].as_str().unwrap());
+    assert_eq!(kirim(&app, "GET", "/api/akun", None).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(kirim(&baru, "GET", "/api/akun", None).await.0, StatusCode::OK);
+    assert_eq!(masuk(&app, "uji@takar.id", "rahasia123").await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(masuk(&app, "uji@takar.id", "sandibaru123").await.0, StatusCode::OK);
+
+    // Kode sekali pakai
+    let (status, _) = kirim(
+        &app.tamu(),
+        "POST",
+        "/api/akun/reset-sandi",
+        Some(json!({"email": "uji@takar.id", "kode": kode, "sandi_baru": "lainlagi123"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[sqlx::test]
+async fn kode_hangus_setelah_lima_salah_atau_kedaluwarsa(pool: MySqlPool) {
+    let (app, kotak) = siapkan_email(pool.clone()).await;
+    kode_ke(&kotak, 0).await;
+    kirim(&app.tamu(), "POST", "/api/akun/lupa-sandi", Some(json!({"email": "uji@takar.id"}))).await;
+    let (_, kode) = kode_ke(&kotak, 1).await;
+    let salah = if kode == "000000" { "111111" } else { "000000" };
+    for _ in 0..5 {
+        let (status, _) = kirim(
+            &app.tamu(),
+            "POST",
+            "/api/akun/reset-sandi",
+            Some(json!({"email": "uji@takar.id", "kode": salah, "sandi_baru": "sandibaru123"})),
+        )
+        .await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    }
+    // Kode yang benar pun sudah hangus
+    let (status, _) = kirim(
+        &app.tamu(),
+        "POST",
+        "/api/akun/reset-sandi",
+        Some(json!({"email": "uji@takar.id", "kode": kode, "sandi_baru": "sandibaru123"})),
+    )
+    .await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    // Kode verifikasi yang kedaluwarsa juga ditolak
+    let (_, kode) = kode_ke(&kotak, 0).await;
+    sqlx::query("UPDATE kode_email SET kedaluwarsa = DATE_SUB(UTC_TIMESTAMP(), INTERVAL 1 MINUTE)")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let (status, _) = kirim(&app, "POST", "/api/akun/verifikasi", Some(json!({"kode": kode}))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[sqlx::test]
+async fn verifikasi_email(pool: MySqlPool) {
+    let (app, kotak) = siapkan_email(pool.clone()).await;
+    let (_, kode) = kode_ke(&kotak, 0).await;
+    assert!(kotak.terkirim.lock().unwrap()[0].subjek.contains("verifikasi"));
+
+    let (_, a) = kirim(&app, "GET", "/api/akun", None).await;
+    assert_eq!(a["email_terverifikasi"], false);
+    // Kirim ulang dalam jeda → 429
+    let (status, _) = kirim(&app, "POST", "/api/akun/verifikasi/kirim", None).await;
+    assert_eq!(status, StatusCode::TOO_MANY_REQUESTS);
+    // Tanpa login → 401
+    let (status, _) = kirim(&app.tamu(), "POST", "/api/akun/verifikasi", Some(json!({"kode": kode}))).await;
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
+
+    let salah = if kode == "000000" { "111111" } else { "000000" };
+    let (status, b) = kirim(&app, "POST", "/api/akun/verifikasi", Some(json!({"kode": salah}))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{b}");
+    let (status, a) = kirim(&app, "POST", "/api/akun/verifikasi", Some(json!({"kode": kode}))).await;
+    assert_eq!(status, StatusCode::OK, "{a}");
+    assert_eq!(a["email_terverifikasi"], true);
+    assert_eq!(a["email"], "uji@takar.id");
+
+    // Sudah terverifikasi: kirim ulang tidak mengirim apa-apa
+    let (status, _) = kirim(&app, "POST", "/api/akun/verifikasi/kirim", None).await;
+    assert_eq!(status, StatusCode::NO_CONTENT);
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    assert_eq!(kotak.terkirim.lock().unwrap().len(), 1);
+}

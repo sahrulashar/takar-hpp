@@ -7,6 +7,8 @@
 //! - `TAKAR_PLAY_PAKET`   applicationId Android, mis. `id.takar.takar`
 //! - `TAKAR_PLAY_KUNCI`   path berkas JSON service account Google Play
 //! - `TAKAR_PRODUK_PRO`   id produk langganan Pro, dipisah koma, mis. `takar_pro`
+//! - `TAKAR_RESEND_KUNCI` API key Resend untuk mengirim email kode (kosong = hanya log)
+//! - `TAKAR_EMAIL_DARI`   pengirim email, mis. `Takar <noreply@domainmu.com>`
 //!
 //! Perintah admin (dijalankan di server, tidak ada lewat API):
 //! - `takar_server akun-baru <email> [usaha_id]` buat akun (sandi ditanya di terminal)
@@ -68,6 +70,15 @@ async fn main() -> Result<(), Galat> {
             tracing::info!("Pembayaran Google Play aktif untuk {paket}");
         }
         _ => tracing::warn!("Pembayaran Google Play belum diatur (Pro hanya lewat perintah admin)"),
+    }
+
+    match (env("TAKAR_RESEND_KUNCI"), env("TAKAR_EMAIL_DARI")) {
+        (Some(kunci), Some(dari)) => {
+            state.email = Arc::new(takar_server::email::Resend::baru(&kunci, &dari)?);
+            tracing::info!("Email kode dikirim lewat Resend sebagai {dari}");
+        }
+        (Some(_), None) => return Err("TAKAR_EMAIL_DARI wajib diisi jika TAKAR_RESEND_KUNCI diisi".into()),
+        _ => tracing::warn!("Email belum diatur: kode lupa sandi/verifikasi hanya ditulis di log"),
     }
 
     let alamat = env("TAKAR_ALAMAT").unwrap_or_else(|| "127.0.0.1:8080".into());

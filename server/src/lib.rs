@@ -4,6 +4,7 @@ pub mod api;
 pub mod contoh;
 pub mod db;
 pub mod domain;
+pub mod email;
 pub mod error;
 pub mod keamanan;
 pub mod pdf;

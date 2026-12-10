@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -26,21 +27,45 @@ class MasukPage extends ConsumerStatefulWidget {
   ConsumerState<MasukPage> createState() => _MasukPageState();
 }
 
+enum _Mode { masuk, daftar, lupa, reset }
+
 class _MasukPageState extends ConsumerState<MasukPage> {
   final _kunci = GlobalKey<FormState>();
   final _email = TextEditingController();
   final _sandi = TextEditingController();
   final _usaha = TextEditingController();
-  bool _daftar = false;
+  final _kode = TextEditingController();
+  _Mode _mode = _Mode.masuk;
   bool _lihatSandi = false;
   bool _proses = false;
 
+  /// Detik tersisa sebelum boleh minta kode lagi.
+  int _jeda = 0;
+  Timer? _hitungMundur;
+
   @override
   void dispose() {
+    _hitungMundur?.cancel();
     _email.dispose();
     _sandi.dispose();
     _usaha.dispose();
+    _kode.dispose();
     super.dispose();
+  }
+
+  bool get _daftar => _mode == _Mode.daftar;
+
+  void _mulaiJeda() {
+    _hitungMundur?.cancel();
+    setState(() => _jeda = 60);
+    _hitungMundur = Timer.periodic(const Duration(seconds: 1), (t) {
+      if (!mounted || _jeda <= 1) {
+        t.cancel();
+        if (mounted) setState(() => _jeda = 0);
+        return;
+      }
+      setState(() => _jeda--);
+    });
   }
 
   Future<void> _kirim() async {
@@ -48,16 +73,48 @@ class _MasukPageState extends ConsumerState<MasukPage> {
     FocusScope.of(context).unfocus();
     setState(() => _proses = true);
     final repo = ref.read(repoProvider);
+    final email = _email.text.trim();
     try {
-      final hasil = _daftar
-          ? await repo.daftar(
-              _email.text.trim(),
-              _sandi.text,
-              _usaha.text.trim(),
-            )
-          : await repo.masuk(_email.text.trim(), _sandi.text);
-      _sandi.clear();
-      await ref.read(sesiProvider.notifier).masuk(hasil.token);
+      switch (_mode) {
+        case _Mode.lupa:
+          await repo.lupaSandi(email);
+          if (!mounted) return;
+          _sandi.clear();
+          _kode.clear();
+          setState(() {
+            _mode = _Mode.reset;
+            _proses = false;
+            _lihatSandi = false;
+          });
+          _mulaiJeda();
+          tampilkanPesan(
+            context,
+            'Jika $email terdaftar, kodenya sudah dikirim',
+          );
+          return;
+        case _Mode.reset:
+          final hasil = await repo.resetSandi(
+            email,
+            _kode.text.trim(),
+            _sandi.text,
+          );
+          _sandi.clear();
+          _kode.clear();
+          await ref.read(sesiProvider.notifier).masuk(hasil.token);
+          if (mounted) tampilkanPesan(context, 'Kata sandi baru tersimpan');
+        case _Mode.daftar:
+          final hasil = await repo.daftar(
+            email,
+            _sandi.text,
+            _usaha.text.trim(),
+          );
+          _sandi.clear();
+          await ref.read(sesiProvider.notifier).masuk(hasil.token);
+        case _Mode.masuk:
+          final hasil = await repo.masuk(email, _sandi.text);
+          _sandi.clear();
+          await ref.read(sesiProvider.notifier).masuk(hasil.token);
+      }
     } catch (e) {
       if (mounted) {
         tampilkanPesan(context, pesanGalat(e), galat: true);
@@ -66,9 +123,23 @@ class _MasukPageState extends ConsumerState<MasukPage> {
     }
   }
 
-  void _gantiMode() => setState(() {
-    _daftar = !_daftar;
+  Future<void> _kirimUlang() async {
+    if (_jeda > 0 || _proses) return;
+    try {
+      await ref.read(repoProvider).lupaSandi(_email.text.trim());
+      if (!mounted) return;
+      _mulaiJeda();
+      tampilkanPesan(context, 'Kode baru dikirim');
+    } catch (e) {
+      if (mounted) tampilkanPesan(context, pesanGalat(e), galat: true);
+    }
+  }
+
+  void _keMode(_Mode mode) => setState(() {
+    _mode = mode;
     _lihatSandi = false;
+    _sandi.clear();
+    _kunci.currentState?.reset();
   });
 
   @override
@@ -98,6 +169,202 @@ class _MasukPageState extends ConsumerState<MasukPage> {
     );
   }
 
+  Widget _isianEmail({required bool akhir}) => _Isian(
+    controller: _email,
+    ikon: LucideIcons.mail,
+    petunjuk: 'nama@contoh.com',
+    keyboard: TextInputType.emailAddress,
+    autofill: const [AutofillHints.email],
+    aksi: akhir ? TextInputAction.done : TextInputAction.next,
+    onSelesai: akhir ? _kirim : null,
+    formatter: [batasHuruf(254)],
+    validator: (v) {
+      final t = (v ?? '').trim();
+      if (t.isEmpty) return 'Email wajib diisi';
+      if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(t)) {
+        return 'Alamat email tidak valid';
+      }
+      return null;
+    },
+  );
+
+  Widget _isianSandi({required bool baru, required bool akhir}) => _Isian(
+    controller: _sandi,
+    ikon: LucideIcons.lock,
+    petunjuk: baru ? 'Minimal 8 karakter' : 'Kata sandimu',
+    rahasia: !_lihatSandi,
+    autofill: [baru ? AutofillHints.newPassword : AutofillHints.password],
+    aksi: akhir ? TextInputAction.done : TextInputAction.next,
+    formatter: [LengthLimitingTextInputFormatter(128)],
+    onSelesai: akhir ? _kirim : null,
+    akhir: IconButton(
+      tooltip: _lihatSandi ? 'Sembunyikan sandi' : 'Lihat sandi',
+      icon: Icon(
+        _lihatSandi ? LucideIcons.eyeOff : LucideIcons.eye,
+        size: 20,
+        color: AppColors.muted,
+      ),
+      onPressed: () => setState(() => _lihatSandi = !_lihatSandi),
+    ),
+    validator: (v) {
+      final t = v ?? '';
+      if (t.isEmpty) return 'Kata sandi wajib diisi';
+      if (baru && t.length < 8) return 'Minimal 8 karakter';
+      return null;
+    },
+  );
+
+  Widget _tautan(
+    String teks,
+    VoidCallback? onTap, {
+    Alignment arah = Alignment.centerRight,
+  }) => Align(
+    alignment: arah,
+    child: Tekan(
+      label: teks,
+      onTap: onTap,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 2),
+        child: Text(
+          teks,
+          style: gayaTeks(
+            size: 13,
+            weight: FontWeight.w700,
+            color: onTap == null ? AppColors.muted : AppColors.limeDeep,
+          ),
+        ),
+      ),
+    ),
+  );
+
+  List<Widget> _formulir() {
+    final keterangan = gayaTeks(size: 14, color: AppColors.muted);
+    switch (_mode) {
+      case _Mode.masuk || _Mode.daftar:
+        return [
+          Text(
+            _daftar ? 'Buat akun baru' : 'Masuk ke akunmu',
+            style: gayaJudul(size: 24),
+          ),
+          const SizedBox(height: 18),
+          _Label('Email'),
+          _isianEmail(akhir: false),
+          const SizedBox(height: 14),
+          _Label('Kata sandi'),
+          _isianSandi(baru: _daftar, akhir: !_daftar),
+          if (!_daftar)
+            _tautan(
+              'Lupa kata sandi?',
+              _proses ? null : () => _keMode(_Mode.lupa),
+            ),
+          if (_daftar) ...[
+            const SizedBox(height: 14),
+            _Label('Nama usaha (boleh nanti)'),
+            _Isian(
+              controller: _usaha,
+              ikon: LucideIcons.store,
+              petunjuk: 'mis. Kue Bu Ani',
+              kapital: TextCapitalization.words,
+              aksi: TextInputAction.done,
+              formatter: [batasHuruf(100)],
+              onSelesai: _kirim,
+            ),
+          ],
+          SizedBox(height: _daftar ? 18 : 8),
+          _TombolUtama(
+            teks: _daftar ? 'Buat akun' : 'Masuk',
+            ikon: _daftar ? LucideIcons.userPlus : LucideIcons.logIn,
+            proses: _proses,
+            onTap: _kirim,
+          ),
+          const SizedBox(height: 18),
+          const _Pemisah(),
+          const SizedBox(height: 18),
+          _TombolGaris(
+            teks: _daftar
+                ? 'Sudah punya akun? Masuk'
+                : 'Belum punya akun? Daftar gratis',
+            ikon: _daftar ? LucideIcons.logIn : LucideIcons.sparkles,
+            onTap: _proses
+                ? null
+                : () => _keMode(_daftar ? _Mode.masuk : _Mode.daftar),
+          ),
+        ];
+      case _Mode.lupa:
+        return [
+          Text('Lupa kata sandi', style: gayaJudul(size: 24)),
+          const SizedBox(height: 6),
+          Text(
+            'Masukkan email akunmu. Kami kirim kode 6 angka untuk membuat '
+            'kata sandi baru.',
+            style: keterangan,
+          ),
+          const SizedBox(height: 18),
+          _Label('Email'),
+          _isianEmail(akhir: true),
+          const SizedBox(height: 18),
+          _TombolUtama(
+            teks: 'Kirim kode',
+            ikon: LucideIcons.send,
+            proses: _proses,
+            onTap: _kirim,
+          ),
+          const SizedBox(height: 18),
+          _TombolGaris(
+            teks: 'Kembali ke halaman masuk',
+            ikon: LucideIcons.arrowLeft,
+            onTap: _proses ? null : () => _keMode(_Mode.masuk),
+          ),
+        ];
+      case _Mode.reset:
+        return [
+          Text('Buat kata sandi baru', style: gayaJudul(size: 24)),
+          const SizedBox(height: 6),
+          Text(
+            'Kode dikirim ke ${_email.text.trim()}. Belum masuk? Cek folder '
+            'spam/promosi. Kode berlaku 15 menit.',
+            style: keterangan,
+          ),
+          const SizedBox(height: 18),
+          _Label('Kode dari email'),
+          _Isian(
+            controller: _kode,
+            ikon: LucideIcons.keyRound,
+            petunjuk: '6 angka',
+            keyboard: TextInputType.number,
+            autofill: const [AutofillHints.oneTimeCode],
+            aksi: TextInputAction.next,
+            formatter: [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(6),
+            ],
+            validator: (v) => (v ?? '').trim().length == 6
+                ? null
+                : 'Masukkan 6 angka dari email',
+          ),
+          _tautan(
+            _jeda > 0 ? 'Kirim ulang kode ($_jeda)' : 'Kirim ulang kode',
+            _jeda > 0 || _proses ? null : _kirimUlang,
+          ),
+          _Label('Kata sandi baru'),
+          _isianSandi(baru: true, akhir: true),
+          const SizedBox(height: 18),
+          _TombolUtama(
+            teks: 'Simpan & masuk',
+            ikon: LucideIcons.check,
+            proses: _proses,
+            onTap: _kirim,
+          ),
+          const SizedBox(height: 18),
+          _TombolGaris(
+            teks: 'Kembali ke halaman masuk',
+            ikon: LucideIcons.arrowLeft,
+            onTap: _proses ? null : () => _keMode(_Mode.masuk),
+          ),
+        ];
+    }
+  }
+
   Widget _lembar(BuildContext context, bool gerak) {
     final alamat = ref.watch(alamatServerProvider);
     final isi = Container(
@@ -117,88 +384,7 @@ class _MasukPageState extends ConsumerState<MasukPage> {
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
-              Text(
-                _daftar ? 'Buat akun baru' : 'Masuk ke akunmu',
-                style: gayaJudul(size: 24),
-              ),
-              const SizedBox(height: 18),
-              _Label('Email'),
-              _Isian(
-                controller: _email,
-                ikon: LucideIcons.mail,
-                petunjuk: 'nama@contoh.com',
-                keyboard: TextInputType.emailAddress,
-                autofill: const [AutofillHints.email],
-                aksi: TextInputAction.next,
-                formatter: [batasHuruf(254)],
-                validator: (v) {
-                  final t = (v ?? '').trim();
-                  if (t.isEmpty) return 'Email wajib diisi';
-                  if (!RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(t)) {
-                    return 'Alamat email tidak valid';
-                  }
-                  return null;
-                },
-              ),
-              const SizedBox(height: 14),
-              _Label('Kata sandi'),
-              _Isian(
-                controller: _sandi,
-                ikon: LucideIcons.lock,
-                petunjuk: _daftar ? 'Minimal 8 karakter' : 'Kata sandimu',
-                rahasia: !_lihatSandi,
-                autofill: [
-                  _daftar ? AutofillHints.newPassword : AutofillHints.password,
-                ],
-                aksi: _daftar ? TextInputAction.next : TextInputAction.done,
-                formatter: [LengthLimitingTextInputFormatter(128)],
-                onSelesai: _daftar ? null : _kirim,
-                akhir: IconButton(
-                  tooltip: _lihatSandi ? 'Sembunyikan sandi' : 'Lihat sandi',
-                  icon: Icon(
-                    _lihatSandi ? LucideIcons.eyeOff : LucideIcons.eye,
-                    size: 20,
-                    color: AppColors.muted,
-                  ),
-                  onPressed: () => setState(() => _lihatSandi = !_lihatSandi),
-                ),
-                validator: (v) {
-                  final t = v ?? '';
-                  if (t.isEmpty) return 'Kata sandi wajib diisi';
-                  if (_daftar && t.length < 8) return 'Minimal 8 karakter';
-                  return null;
-                },
-              ),
-              if (_daftar) ...[
-                const SizedBox(height: 14),
-                _Label('Nama usaha (boleh nanti)'),
-                _Isian(
-                  controller: _usaha,
-                  ikon: LucideIcons.store,
-                  petunjuk: 'mis. Kue Bu Ani',
-                  kapital: TextCapitalization.words,
-                  aksi: TextInputAction.done,
-                  formatter: [batasHuruf(100)],
-                  onSelesai: _kirim,
-                ),
-              ],
-              const SizedBox(height: 18),
-              _TombolUtama(
-                teks: _daftar ? 'Buat akun' : 'Masuk',
-                ikon: _daftar ? LucideIcons.userPlus : LucideIcons.logIn,
-                proses: _proses,
-                onTap: _kirim,
-              ),
-              const SizedBox(height: 18),
-              const _Pemisah(),
-              const SizedBox(height: 18),
-              _TombolGaris(
-                teks: _daftar
-                    ? 'Sudah punya akun? Masuk'
-                    : 'Belum punya akun? Daftar gratis',
-                ikon: _daftar ? LucideIcons.logIn : LucideIcons.sparkles,
-                onTap: _proses ? null : _gantiMode,
-              ),
+              ..._formulir(),
               const Spacer(),
               const SizedBox(height: 20),
               Tekan(
@@ -239,7 +425,7 @@ class _MasukPageState extends ConsumerState<MasukPage> {
               const SizedBox(height: 6),
               Text(
                 'Kata sandimu tidak disimpan apa adanya di server. '
-                'Takar tidak pernah meminta sandi lewat chat.',
+                'Takar tidak pernah meminta sandi atau kode lewat chat.',
                 textAlign: TextAlign.center,
                 style: gayaTeks(size: 12, color: AppColors.muted),
               ),

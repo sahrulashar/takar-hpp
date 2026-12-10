@@ -10,6 +10,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::{HasilApi, JsonMasuk, StateApp};
 use crate::db::akun::{self, InfoAkun, SesiAktif};
+use crate::db::kode_email;
+use crate::email;
 use crate::domain::paket::{BATAS_RESEP_GRATIS, HARI_RIWAYAT_GRATIS};
 use crate::error::{Hasil, KodeError, TakarError};
 use crate::keamanan::{self, cek_sandi_baru, rapikan_email};
@@ -130,6 +132,7 @@ pub struct AkunDto {
     pub hari_riwayat: Option<i64>,
     /// Dipakai aplikasi sebagai `obfuscatedAccountId` saat membeli di Google Play.
     pub id_tagihan: String,
+    pub email_terverifikasi: bool,
 }
 
 impl From<InfoAkun> for AkunDto {
@@ -144,6 +147,7 @@ impl From<InfoAkun> for AkunDto {
             batas_resep: (!pro).then_some(BATAS_RESEP_GRATIS),
             hari_riwayat: (!pro).then_some(HARI_RIWAYAT_GRATIS),
             id_tagihan: a.id_tagihan,
+            email_terverifikasi: a.email_terverifikasi != 0,
         }
     }
 }
@@ -216,6 +220,14 @@ pub async fn daftar(
         .await?
         .ok_or_else(TakarError::belum_masuk)?;
     tracing::info!("akun baru #{pengguna_id}");
+    // Kode verifikasi dikirim di latar; pendaftaran tidak gagal hanya karena email.
+    let app_latar = app.clone();
+    let email_latar = email.clone();
+    tokio::spawn(async move {
+        if let Err(e) = kirim_kode(&app_latar, pengguna_id, &email_latar, kode_email::VERIFIKASI).await {
+            tracing::warn!("kode verifikasi akun #{pengguna_id} belum terkirim: {}", e.pesan);
+        }
+    });
     Ok((
         StatusCode::CREATED,
         Json(sesi_baru(&app, pengguna_id, data.usaha_id).await?),
@@ -315,6 +327,175 @@ pub async fn hapus(
     akun::hapus(&app.pool, sesi.aktif()).await?;
     tracing::info!("akun #{} dihapus", sesi.pengguna_id);
     Ok(StatusCode::NO_CONTENT)
+}
+
+#[derive(Debug, Deserialize)]
+pub struct LupaSandiDto {
+    pub email: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct ResetSandiDto {
+    pub email: String,
+    pub kode: String,
+    pub sandi_baru: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct VerifikasiDto {
+    pub kode: String,
+}
+
+fn kode_salah() -> TakarError {
+    TakarError::new(
+        KodeError::KodeTidakSah,
+        "Kode salah atau sudah kedaluwarsa. Minta kode baru jika perlu.",
+    )
+}
+
+/// Kode harus tepat 6 angka (cek murah sebelum ke database).
+fn kode_wajar(kode: &str) -> Hasil<&str> {
+    let k = kode.trim();
+    if k.len() == 6 && k.bytes().all(|b| b.is_ascii_digit()) {
+        Ok(k)
+    } else {
+        Err(kode_salah())
+    }
+}
+
+/// Buat kode baru lalu kirim lewat email. `Ok(false)` jika masih dalam jeda.
+async fn kirim_kode(app: &StateApp, pengguna_id: i64, ke: &str, tujuan: &str) -> Hasil<bool> {
+    let kode = keamanan::buat_kode();
+    let hash = keamanan::hash_kode(pengguna_id, tujuan, &kode);
+    if !kode_email::simpan(&app.pool, pengguna_id, tujuan, &hash).await? {
+        return Ok(false);
+    }
+    let surat = if tujuan == kode_email::RESET {
+        email::email_reset(ke, &kode)
+    } else {
+        email::email_verifikasi(ke, &kode)
+    };
+    app.email.kirim(&surat).await?;
+    Ok(true)
+}
+
+/// POST /api/akun/lupa-sandi: kirim kode reset ke email.
+///
+/// Jawabannya selalu 204, terdaftar atau tidak, supaya tidak bisa dipakai menebak
+/// email yang terdaftar. Email dikirim di latar agar waktunya juga tidak membocorkan.
+pub async fn lupa_sandi(
+    State(app): State<StateApp>,
+    IpMasuk(ip): IpMasuk,
+    JsonMasuk(dto): JsonMasuk<LupaSandiDto>,
+) -> Result<StatusCode, TakarError> {
+    let kunci_ip = format!("lupa-ip:{ip}");
+    app.pembatas_ip.cek(&kunci_ip)?;
+    let email = rapikan_email(&dto.email)?;
+    let kunci_email = format!("lupa:{email}");
+    app.pembatas.cek(&kunci_email)?;
+    // Setiap permintaan dihitung supaya tidak bisa dipakai membanjiri kotak masuk orang.
+    app.pembatas_ip.catat_gagal(&kunci_ip);
+    app.pembatas.catat_gagal(&kunci_email);
+
+    if let Some(data) = akun::cari_email(&app.pool, &email).await? {
+        let app_latar = app.clone();
+        tokio::spawn(async move {
+            if let Err(e) = kirim_kode(&app_latar, data.id, &email, kode_email::RESET).await {
+                tracing::warn!("kode reset akun #{} belum terkirim: {}", data.id, e.pesan);
+            }
+        });
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// POST /api/akun/reset-sandi: ganti sandi dengan kode dari email, lalu langsung masuk.
+/// Semua HP lain dikeluarkan.
+pub async fn reset_sandi(
+    State(app): State<StateApp>,
+    IpMasuk(ip): IpMasuk,
+    JsonMasuk(dto): JsonMasuk<ResetSandiDto>,
+) -> HasilApi<HasilMasukDto> {
+    let kunci_ip = format!("reset-ip:{ip}");
+    app.pembatas_ip.cek(&kunci_ip)?;
+    let email = rapikan_email(&dto.email).map_err(|_| kode_salah())?;
+    let kunci_email = format!("reset:{email}");
+    app.pembatas.cek(&kunci_email)?;
+    cek_sandi_baru(&dto.sandi_baru)?;
+    let kode = kode_wajar(&dto.kode).inspect_err(|_| {
+        app.pembatas_ip.catat_gagal(&kunci_ip);
+        app.pembatas.catat_gagal(&kunci_email);
+    })?;
+
+    let gagal = |app: &StateApp| {
+        app.pembatas_ip.catat_gagal(&kunci_ip);
+        app.pembatas.catat_gagal(&kunci_email);
+        kode_salah()
+    };
+    let Some(data) = akun::cari_email(&app.pool, &email).await? else {
+        return Err(gagal(&app));
+    };
+    let hash_kode = keamanan::hash_kode(data.id, kode_email::RESET, kode);
+    let baru = dto.sandi_baru;
+    let hash_sandi = berat(&app, move || keamanan::hash_sandi(&baru)).await??;
+
+    let mut tx = app.pool.begin().await?;
+    let cocok = kode_email::pakai(&mut tx, data.id, kode_email::RESET, &hash_kode).await?;
+    if cocok {
+        akun::reset_sandi(&mut tx, data.id, &hash_sandi).await?;
+    }
+    tx.commit().await?;
+    if !cocok {
+        return Err(gagal(&app));
+    }
+    app.pembatas.hapus(&kunci_email);
+    app.pembatas.hapus(&format!("masuk-email:{email}"));
+    tracing::info!("sandi akun #{} diatur ulang lewat email", data.id);
+    Ok(Json(sesi_baru(&app, data.id, data.usaha_id).await?))
+}
+
+/// POST /api/akun/verifikasi/kirim: kirim (ulang) kode verifikasi ke email akun ini.
+pub async fn kirim_verifikasi(State(app): State<StateApp>, sesi: Sesi) -> Result<StatusCode, TakarError> {
+    let (email, sudah) = akun::email_dan_status(&app.pool, sesi.pengguna_id).await?;
+    if sudah {
+        return Ok(StatusCode::NO_CONTENT);
+    }
+    let kunci = format!("kirim-verif:{}", sesi.pengguna_id);
+    app.pembatas.cek(&kunci)?;
+    if !kirim_kode(&app, sesi.pengguna_id, &email, kode_email::VERIFIKASI).await? {
+        return Err(TakarError::new(
+            KodeError::TerlaluBanyak,
+            "Kode baru saja dikirim. Tunggu satu menit sebelum minta lagi.",
+        ));
+    }
+    app.pembatas.catat_gagal(&kunci);
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// POST /api/akun/verifikasi: cocokkan kode verifikasi email.
+pub async fn verifikasi(
+    State(app): State<StateApp>,
+    sesi: Sesi,
+    JsonMasuk(dto): JsonMasuk<VerifikasiDto>,
+) -> HasilApi<AkunDto> {
+    let kunci = format!("verif:{}", sesi.pengguna_id);
+    app.pembatas.cek(&kunci)?;
+    let (_, sudah) = akun::email_dan_status(&app.pool, sesi.pengguna_id).await?;
+    if !sudah {
+        let kode = kode_wajar(&dto.kode).inspect_err(|_| app.pembatas.catat_gagal(&kunci))?;
+        let hash = keamanan::hash_kode(sesi.pengguna_id, kode_email::VERIFIKASI, kode);
+        let mut tx = app.pool.begin().await?;
+        let cocok = kode_email::pakai(&mut tx, sesi.pengguna_id, kode_email::VERIFIKASI, &hash).await?;
+        if cocok {
+            akun::tandai_terverifikasi(&mut tx, sesi.pengguna_id).await?;
+        }
+        tx.commit().await?;
+        if !cocok {
+            app.pembatas.catat_gagal(&kunci);
+            return Err(kode_salah());
+        }
+        app.pembatas.hapus(&kunci);
+    }
+    Ok(Json(akun::info(&app.pool, sesi.aktif()).await?.into()))
 }
 
 #[cfg(test)]

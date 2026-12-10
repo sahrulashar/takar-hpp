@@ -1,10 +1,14 @@
-# Takar di VPS: MySQL + server Rust + Caddy (HTTPS otomatis).
-# Hanya Caddy yang terbuka ke internet (port 80/443). MySQL & server Rust
-# hanya bisa diakses di jaringan internal Docker.
+# Takar di VPS: MySQL + server Rust. Tidak ada port yang dibuka ke internet.
+#
+# Dua cara HTTPS:
+#  1. Cloudflare Tunnel (bawaan): container cloudflared disambungkan ke jaringan
+#     `takar_tunnel`, lalu public hostname di Cloudflare diarahkan ke http://takar-api:8080.
+#  2. Caddy (port 80/443 harus kosong): jalankan dengan `--profile caddy`.
 #
 #   cd server/deploy
 #   cp .env.example .env      # isi semua nilai
 #   docker compose up -d --build
+#   docker network connect takar_tunnel <nama-container-cloudflared>
 services:
   mysql:
     image: mysql:8.4
@@ -34,23 +38,30 @@ services:
       TAKAR_PLAY_PAKET: ${TAKAR_PLAY_PAKET:-}
       TAKAR_PLAY_KUNCI: ${TAKAR_PLAY_KUNCI:-}
       TAKAR_PRODUK_PRO: ${TAKAR_PRODUK_PRO:-}
+      TAKAR_RESEND_KUNCI: ${TAKAR_RESEND_KUNCI:-}
+      TAKAR_EMAIL_DARI: ${TAKAR_EMAIL_DARI:-}
     volumes:
       - ./rahasia:/rahasia:ro
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    # "luar" hanya untuk keluar ke Google Play; tidak ada port yang dibuka.
-    networks: [dalam, luar]
+    # "luar" untuk keluar ke Google Play; "tunnel" untuk cloudflared. Tidak ada port yang dibuka.
+    networks:
+      dalam: {}
+      luar: {}
+      tunnel:
+        aliases: [takar-api]
 
   caddy:
     image: caddy:2
+    profiles: [caddy]
     restart: unless-stopped
     depends_on: [takar]
     ports:
       - "80:80"
       - "443:443"
     environment:
-      TAKAR_DOMAIN: ${TAKAR_DOMAIN:?isi TAKAR_DOMAIN di .env}
+      TAKAR_DOMAIN: ${TAKAR_DOMAIN:-}
     volumes:
       - ./Caddyfile:/etc/caddy/Caddyfile:ro
       - caddy-data:/data
@@ -61,6 +72,8 @@ networks:
   dalam:
     internal: true
   luar: {}
+  tunnel:
+    name: takar_tunnel
 
 volumes:
   mysql-data:

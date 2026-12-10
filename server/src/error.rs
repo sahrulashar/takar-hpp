@@ -45,6 +45,10 @@ pub enum KodeError {
     PembelianSudahDipakai,
     /// Pembayaran belum dikonfigurasi di server, atau Google Play tidak bisa dihubungi.
     PembayaranTidakTersedia,
+    /// Kode email salah, kedaluwarsa, atau sudah terlalu sering ditebak.
+    KodeTidakSah,
+    /// Email tidak bisa dikirim (layanan email bermasalah).
+    EmailGagal,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Error, Serialize)]

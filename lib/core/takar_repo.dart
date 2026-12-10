@@ -166,6 +166,32 @@ class TakarRepo {
   Future<void> hapusAkun(String sandi) =>
       _api.post('/akun/hapus', {'sandi': sandi});
 
+  /// Minta kode reset sandi ke email. Server selalu menjawab sama, terdaftar atau tidak.
+  Future<void> lupaSandi(String email) =>
+      _api.post('/akun/lupa-sandi', {'email': email});
+
+  /// Ganti sandi dengan kode dari email, lalu langsung masuk.
+  Future<HasilMasuk> resetSandi(
+    String email,
+    String kode,
+    String sandiBaru,
+  ) async => HasilMasuk.fromJson(
+    await _api.post('/akun/reset-sandi', {
+      'email': email,
+      'kode': kode,
+      'sandi_baru': sandiBaru,
+    }) as Map<String, dynamic>,
+  );
+
+  /// Kirim (ulang) kode verifikasi ke email akun ini.
+  Future<void> kirimKodeVerifikasi() =>
+      _api.post('/akun/verifikasi/kirim', const <String, Object>{});
+
+  /// Cocokkan kode verifikasi email.
+  Future<Akun> verifikasiEmail(String kode) async => Akun.fromJson(
+    await _api.post('/akun/verifikasi', {'kode': kode}) as Map<String, dynamic>,
+  );
+
   /// Kirim token pembelian Google Play ke server untuk diperiksa ke Google.
   Future<Akun> verifikasiLangganan(
     String produkId,
@@ -247,12 +273,12 @@ final bepProvider = FutureProvider.autoDispose.family<Bep, (int, int, int)>(
       ref.watch(repoProvider).bep(k.$1, biayaTetap: k.$2, hariBuka: k.$3),
 );
 
-/// Kunci: (id bahan, persen perubahan).
 /// Balik modal satu resep memakai biaya tetap tersimpan & hari buka bawaan.
 final bepResepProvider = FutureProvider.autoDispose.family<Bep, int>(
   (ref, id) => ref.watch(repoProvider).bep(id),
 );
 
+/// Kunci: (id bahan, persen perubahan).
 final simulasiProvider = FutureProvider.autoDispose
     .family<Simulasi, (int, double)>(
       (ref, k) => ref.watch(repoProvider).simulasi(k.$1, k.$2),

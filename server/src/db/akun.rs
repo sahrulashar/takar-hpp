@@ -2,7 +2,7 @@
 //!
 //! Fungsi di sini tidak memeriksa kata sandi: itu tugas `api::akun` (lewat `keamanan`).
 
-use sqlx::mysql::MySqlPool;
+use sqlx::mysql::{MySqlConnection, MySqlPool};
 
 use crate::db::usaha;
 use crate::error::{Hasil, KodeError, TakarError};
@@ -35,6 +35,8 @@ pub struct InfoAkun {
     /// 1 jika Pro masih aktif.
     pub pro: i64,
     pub jumlah_resep: i64,
+    /// 1 jika email sudah diverifikasi.
+    pub email_terverifikasi: i64,
 }
 
 /// Buat usaha + pengguna baru dalam satu transaksi. Mengembalikan id pengguna.
@@ -167,6 +169,51 @@ pub async fn ganti_sandi(
     Ok(())
 }
 
+/// Atur ulang kata sandi lewat kode email (dalam transaksi pemanggil): semua sesi
+/// dikeluarkan, dan email dianggap terverifikasi karena pemiliknya terbukti menerima kode.
+pub async fn reset_sandi(tx: &mut MySqlConnection, pengguna_id: i64, hash_baru: &str) -> Hasil<()> {
+    sqlx::query(
+        "UPDATE pengguna SET hash_sandi = ?, \
+         email_terverifikasi_pada = COALESCE(email_terverifikasi_pada, UTC_TIMESTAMP()) \
+         WHERE id = ?",
+    )
+    .bind(hash_baru)
+    .bind(pengguna_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query("DELETE FROM sesi WHERE pengguna_id = ?")
+        .bind(pengguna_id)
+        .execute(&mut *tx)
+        .await?;
+    Ok(())
+}
+
+/// Tandai email terverifikasi (dalam transaksi pemanggil).
+pub async fn tandai_terverifikasi(tx: &mut MySqlConnection, pengguna_id: i64) -> Hasil<()> {
+    sqlx::query(
+        "UPDATE pengguna SET \
+         email_terverifikasi_pada = COALESCE(email_terverifikasi_pada, UTC_TIMESTAMP()) \
+         WHERE id = ?",
+    )
+    .bind(pengguna_id)
+    .execute(&mut *tx)
+    .await?;
+    Ok(())
+}
+
+/// Email pengguna & apakah sudah diverifikasi.
+pub async fn email_dan_status(pool: &MySqlPool, pengguna_id: i64) -> Hasil<(String, bool)> {
+    let (email, ok): (String, i64) = sqlx::query_as(
+        "SELECT email, CAST(email_terverifikasi_pada IS NOT NULL AS SIGNED) \
+         FROM pengguna WHERE id = ?",
+    )
+    .bind(pengguna_id)
+    .fetch_optional(pool)
+    .await?
+    .ok_or_else(TakarError::belum_masuk)?;
+    Ok((email, ok != 0))
+}
+
 /// Hapus akun beserta usaha dan SEMUA datanya.
 pub async fn hapus(pool: &MySqlPool, sesi: SesiAktif) -> Hasil<()> {
     let mut tx = pool.begin().await?;
@@ -180,7 +227,8 @@ pub async fn info(pool: &MySqlPool, sesi: SesiAktif) -> Hasil<InfoAkun> {
         "SELECT p.email, p.id_tagihan, u.nama_usaha, \
          DATE_FORMAT(u.pro_sampai, '%Y-%m-%dT%H:%i:%sZ') AS pro_sampai, \
          CAST(COALESCE(u.pro_sampai > UTC_TIMESTAMP(), 0) AS SIGNED) AS pro, \
-         (SELECT COUNT(*) FROM resep r WHERE r.usaha_id = u.id) AS jumlah_resep \
+         (SELECT COUNT(*) FROM resep r WHERE r.usaha_id = u.id) AS jumlah_resep, \
+         CAST(p.email_terverifikasi_pada IS NOT NULL AS SIGNED) AS email_terverifikasi \
          FROM pengguna p JOIN usaha u ON u.id = p.usaha_id WHERE p.id = ?",
     )
     .bind(sesi.pengguna_id)

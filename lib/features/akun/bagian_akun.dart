@@ -39,6 +39,20 @@ class BagianAkun extends ConsumerWidget {
     }
   }
 
+  Future<void> _verifikasi(
+    BuildContext context,
+    WidgetRef ref,
+    String email,
+  ) async {
+    final berhasil = await showDialog<bool>(
+      context: context,
+      builder: (_) => _DialogVerifikasi(email: email),
+    );
+    if (berhasil == true && context.mounted) {
+      tampilkanPesan(context, 'Email terverifikasi');
+    }
+  }
+
   Future<void> _hapus(BuildContext context, WidgetRef ref) async {
     final berhasil = await showDialog<bool>(
       context: context,
@@ -53,10 +67,11 @@ class BagianAkun extends ConsumerWidget {
     final a = akun.value;
     final status = switch (a) {
       null => akun.hasError ? 'Gagal memuat akun' : 'Memuat...',
-      _ when a.pro => a.proSampai == null
-          ? 'Takar Pro'
-          : 'Takar Pro sampai '
-                '${DateFormat('d MMM y', 'id_ID').format(a.proSampai!.toLocal())}',
+      _ when a.pro =>
+        a.proSampai == null
+            ? 'Takar Pro'
+            : 'Takar Pro sampai '
+                  '${DateFormat('d MMM y', 'id_ID').format(a.proSampai!.toLocal())}',
       _ => 'Gratis · ${a.jumlahResep}/${a.batasResep} resep',
     };
     return Column(
@@ -78,10 +93,27 @@ class BagianAkun extends ConsumerWidget {
                       )
                     : null,
               ),
+              if (a != null && !a.emailTerverifikasi) ...[
+                const Divider(height: 1),
+                ListTile(
+                  leading: Icon(
+                    LucideIcons.mailWarning,
+                    color: Theme.of(context).colorScheme.error,
+                  ),
+                  title: const Text('Verifikasi email'),
+                  subtitle: const Text(
+                    'Supaya akunmu bisa dipulihkan jika lupa kata sandi',
+                  ),
+                  trailing: const Icon(LucideIcons.chevronRight),
+                  onTap: () => _verifikasi(context, ref, a.email),
+                ),
+              ],
               const Divider(height: 1),
               ListTile(
                 leading: const Icon(LucideIcons.sparkles),
-                title: Text(a?.pro == true ? 'Langganan Pro' : 'Upgrade ke Pro'),
+                title: Text(
+                  a?.pro == true ? 'Langganan Pro' : 'Upgrade ke Pro',
+                ),
                 trailing: const Icon(LucideIcons.chevronRight),
                 onTap: () => context.push('/pro'),
               ),
@@ -257,6 +289,106 @@ class _DialogHapusState extends ConsumerState<_DialogHapus> {
           style: FilledButton.styleFrom(backgroundColor: merah),
           onPressed: _proses || _sandi.text.isEmpty ? null : _hapus,
           child: const Text('Hapus permanen'),
+        ),
+      ],
+    );
+  }
+}
+
+class _DialogVerifikasi extends ConsumerStatefulWidget {
+  const _DialogVerifikasi({required this.email});
+
+  final String email;
+
+  @override
+  ConsumerState<_DialogVerifikasi> createState() => _DialogVerifikasiState();
+}
+
+class _DialogVerifikasiState extends ConsumerState<_DialogVerifikasi> {
+  final _kode = TextEditingController();
+  bool _proses = false;
+  bool _terkirim = false;
+
+  @override
+  void dispose() {
+    _kode.dispose();
+    super.dispose();
+  }
+
+  Future<void> _kirimUlang() async {
+    setState(() => _proses = true);
+    try {
+      await ref.read(repoProvider).kirimKodeVerifikasi();
+      if (!mounted) return;
+      setState(() => _terkirim = true);
+      tampilkanPesan(context, 'Kode baru dikirim ke ${widget.email}');
+    } catch (e) {
+      if (mounted) tampilkanPesan(context, pesanGalat(e), galat: true);
+    } finally {
+      if (mounted) setState(() => _proses = false);
+    }
+  }
+
+  Future<void> _cocokkan() async {
+    if (_kode.text.trim().length != 6) return;
+    setState(() => _proses = true);
+    try {
+      await ref.read(repoProvider).verifikasiEmail(_kode.text.trim());
+      ref.invalidate(akunProvider);
+      if (mounted) Navigator.pop(context, true);
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _proses = false);
+      tampilkanPesan(context, pesanGalat(e), galat: true);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: const Text('Verifikasi email'),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            _terkirim
+                ? 'Masukkan kode 6 angka yang baru dikirim ke ${widget.email}.'
+                : 'Masukkan kode 6 angka yang dikirim ke ${widget.email} saat '
+                      'kamu mendaftar. Belum terima atau sudah kedaluwarsa? '
+                      'Minta kode baru.',
+          ),
+          const SizedBox(height: 12),
+          TextField(
+            controller: _kode,
+            keyboardType: TextInputType.number,
+            autofillHints: const [AutofillHints.oneTimeCode],
+            inputFormatters: [
+              FilteringTextInputFormatter.digitsOnly,
+              LengthLimitingTextInputFormatter(6),
+            ],
+            onChanged: (_) => setState(() {}),
+            onSubmitted: (_) => _cocokkan(),
+            decoration: const InputDecoration(labelText: 'Kode dari email'),
+          ),
+          const SizedBox(height: 4),
+          TextButton.icon(
+            onPressed: _proses ? null : _kirimUlang,
+            icon: const Icon(LucideIcons.send, size: 16),
+            label: const Text('Kirim kode baru'),
+          ),
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: _proses ? null : () => Navigator.pop(context, false),
+          child: const Text('Nanti'),
+        ),
+        FilledButton(
+          onPressed: _proses || _kode.text.trim().length != 6
+              ? null
+              : _cocokkan,
+          child: const Text('Verifikasi'),
         ),
       ],
     );

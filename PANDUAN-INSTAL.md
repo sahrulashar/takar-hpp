@@ -189,6 +189,26 @@ cargo run -- pro emailmu@contoh.com 30
 
 `0` hari = cabut Pro. Perintah ini hanya bisa dijalankan di server, tidak ada lewat API.
 
+### Lupa kata sandi & verifikasi email
+
+- Di halaman masuk ada **Lupa kata sandi?**. Kode 6 angka dikirim ke email, berlaku
+  15 menit, hangus setelah 5 kali salah, dan baru boleh diminta lagi setelah 60 detik.
+  Setelah sandi diganti, semua HP yang masih masuk otomatis dikeluarkan.
+- Akun baru otomatis dikirimi kode verifikasi. Selama belum diverifikasi, Pengaturan
+  menampilkan baris **Verifikasi email**.
+- **Tanpa layanan email** (bawaan di PC), email tidak benar-benar dikirim: kodenya
+  hanya ditulis di log server (baris `EMAIL (belum dikirim ...)`).
+- **Supaya email terkirim sungguhan**: daftar di https://resend.com (gratis 3.000
+  email/bulan), verifikasi domain `sahrulashar.site` di menu *Domains* (tambahkan
+  record DNS yang diminta di Cloudflare), buat API key, lalu isi di `.env` server:
+
+  ```
+  TAKAR_RESEND_KUNCI=re_xxxxxxxx
+  TAKAR_EMAIL_DARI=Takar <noreply@sahrulashar.site>
+  ```
+
+  dan jalankan ulang server (di VPS: `docker compose up -d`).
+
 ### Langganan Google Play (saat aplikasi sudah di Play Store)
 
 1. Play Console → **Monetisasi → Langganan**: buat produk `takar_pro` (paket dasar bulanan).
@@ -207,14 +227,45 @@ Pro diberikan dan pembelian di-acknowledge. Satu pembelian tidak bisa dipakai ak
 
 ## 9. Server di VPS (Docker)
 
-Di `server/deploy/` ada `docker-compose.yml` (MySQL + server Takar + Caddy untuk HTTPS
-otomatis). Hanya Caddy yang membuka port 80/443; MySQL tidak bisa diakses dari internet.
+Di `server/deploy/` ada `docker-compose.yml`: MySQL + server Takar. Tidak ada port yang
+dibuka ke internet; MySQL & server hanya bisa diakses di jaringan internal Docker.
 
-```powershell
-cd server/deploy
-copy .env.example .env   # isi domain & password acak yang panjang
+### Pasang / perbarui di VPS
+
+Kode ada di `/opt/takar/server` (tanpa `.env`, disalin dari PC). Di VPS:
+
+```bash
+cd /opt/takar/server/deploy
+cp .env.example .env      # sekali saja; isi password acak: openssl rand -hex 24
 docker compose up -d --build
+docker compose logs -f takar   # lihat log, Ctrl+C untuk keluar
 ```
 
-Arahkan DNS domain (mis. `api.usahamu.id`) ke IP VPS dulu supaya sertifikat HTTPS terbit.
-Di aplikasi: **Pengaturan → Alamat server** → `https://api.usahamu.id`.
+Database ada di volume Docker `deploy_mysql-data` (tidak hilang saat container dibuat ulang).
+
+### HTTPS lewat Cloudflare Tunnel (cara yang dipakai sekarang)
+
+Port 80/443 VPS sudah dipakai aplikasi lain, jadi Takar lewat Cloudflare Tunnel:
+
+1. Sambungkan container cloudflared ke jaringan Takar (ulangi jika container
+   cloudflared dibuat ulang):
+   ```bash
+   docker network connect takar_tunnel sahrul_portfolio_tunnel
+   ```
+2. Di Cloudflare: **Zero Trust → Networks → Tunnels →** tunnel portfolio **→ Public
+   Hostnames → Add**: subdomain `takar`, domain `sahrulashar.site`, service
+   `HTTP` → `takar-api:8080`.
+3. Di aplikasi: **Pengaturan → Alamat server** (atau tautan "Server" di halaman masuk)
+   → `https://takar.sahrulashar.site`.
+
+### HTTPS lewat Caddy (jika port 80/443 kosong)
+
+Isi `TAKAR_DOMAIN` di `.env`, arahkan DNS domain itu ke IP VPS, lalu
+`docker compose --profile caddy up -d --build`.
+
+### Perintah admin di VPS
+
+```bash
+docker compose exec takar takar_server pro emailmu@contoh.com 30
+docker compose exec takar takar_server contoh emailmu@contoh.com
+```
