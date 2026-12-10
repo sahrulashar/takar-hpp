@@ -1657,3 +1657,39 @@ async fn halaman_admin(pool: MySqlPool) {
     assert_eq!(kirim(&ani, "GET", "/api/admin/ringkasan", None).await.0, StatusCode::NOT_FOUND);
     assert!(takar_server::db::admin::atur_admin(&pool, "tidak@ada.id", true).await.is_err());
 }
+
+#[sqlx::test]
+async fn web_admin_disajikan_dengan_csp_ketat(pool: MySqlPool) {
+    let app = router_uji(pool);
+    for (uri, tipe, isi) in [
+        ("/admin", "text/html", "Takar Admin"),
+        ("/admin/", "text/html", "admin.js"),
+        ("/admin/admin.js", "text/javascript", "/admin/pengguna"),
+        ("/admin/admin.css", "text/css", "--lime"),
+    ] {
+        let resp = app
+            .clone()
+            .oneshot(Request::builder().uri(uri).body(Body::empty()).unwrap())
+            .await
+            .unwrap();
+        assert_eq!(resp.status(), StatusCode::OK, "{uri}");
+        let h = resp.headers();
+        assert!(h["content-type"].to_str().unwrap().starts_with(tipe), "{uri}");
+        let csp = h["content-security-policy"].to_str().unwrap();
+        assert!(csp.contains("script-src 'self'") && csp.contains("frame-ancestors 'none'"));
+        assert!(!csp.contains("unsafe-inline"));
+        assert_eq!(h["x-frame-options"], "DENY");
+        assert_eq!(h["x-robots-tag"], "noindex, nofollow");
+        let body = resp.into_body().collect().await.unwrap().to_bytes();
+        let teks = String::from_utf8(body.to_vec()).unwrap();
+        assert!(teks.contains(isi), "{uri}");
+        // Data dari server selalu lewat textContent, tidak pernah dirakit jadi HTML.
+        assert!(!teks.contains("innerHTML") && !teks.contains("insertAdjacentHTML"), "{uri}");
+    }
+    // Berkas lain di /admin tidak ada
+    let resp = app
+        .oneshot(Request::builder().uri("/admin/rahasia.txt").body(Body::empty()).unwrap())
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}

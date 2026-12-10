@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Takar Admin</title>
+  <link rel="stylesheet" href="/admin/admin.css">
+  <script src="/admin/admin.js" defer></script>
+</head>
+<body>
+  <!-- Masuk -->
+  <main id="layar-masuk" class="masuk" hidden>
+    <section class="kartu-masuk">
+      <div class="logo"><span class="logo-ikon">T</span> Takar <span class="label-admin">Admin</span></div>
+      <h1>Masuk sebagai admin</h1>
+      <p class="redup">Pakai akun Takar yang sudah dijadikan admin lewat perintah server.</p>
+      <form id="form-masuk" autocomplete="on">
+        <label>Email
+          <input id="masuk-email" type="email" autocomplete="username" required maxlength="254" placeholder="nama@contoh.com">
+        </label>
+        <label>Kata sandi
+          <input id="masuk-sandi" type="password" autocomplete="current-password" required maxlength="128">
+        </label>
+        <button type="submit" class="tombol utama" id="tombol-masuk">Masuk</button>
+        <p id="masuk-galat" class="galat" role="alert"></p>
+      </form>
+    </section>
+  </main>
+
+  <!-- Utama -->
+  <div id="layar-utama" hidden>
+    <header class="atas">
+      <div class="logo"><span class="logo-ikon">T</span> Takar <span class="label-admin">Admin</span></div>
+      <div class="atas-kanan">
+        <span id="email-admin" class="redup"></span>
+        <button id="tombol-keluar" class="tombol garis kecil" type="button">Keluar</button>
+      </div>
+    </header>
+
+    <main class="isi">
+      <section id="ringkasan" class="ringkasan" aria-label="Ringkasan"></section>
+
+      <nav class="tab" role="tablist">
+        <button type="button" role="tab" data-tab="pengguna" class="aktif">Pengguna</button>
+        <button type="button" role="tab" data-tab="galat">Galat</button>
+        <button type="button" role="tab" data-tab="jejak">Jejak admin</button>
+      </nav>
+
+      <section id="panel-pengguna" class="panel">
+        <div class="baris-alat">
+          <input id="cari" type="search" placeholder="Cari email atau nama usaha" maxlength="100" aria-label="Cari pengguna">
+          <button id="segarkan-pengguna" class="tombol garis" type="button">Muat ulang</button>
+        </div>
+        <div class="tabel-bungkus">
+          <table class="tabel">
+            <thead>
+              <tr><th>Email</th><th>Usaha</th><th>Paket</th><th>Isi</th><th>Daftar</th><th>Terakhir masuk</th></tr>
+            </thead>
+            <tbody id="daftar-pengguna"></tbody>
+          </table>
+        </div>
+        <p id="pengguna-kosong" class="kosong" hidden>Tidak ada pengguna yang cocok.</p>
+        <button id="muat-lagi" class="tombol garis" type="button" hidden>Tampilkan lebih banyak</button>
+      </section>
+
+      <section id="panel-galat" class="panel" hidden>
+        <div class="baris-alat">
+          <select id="saring-galat" aria-label="Sumber galat">
+            <option value="">Semua sumber</option>
+            <option value="APP">Aplikasi (crash HP)</option>
+            <option value="SERVER">Server (5xx)</option>
+          </select>
+          <button id="segarkan-galat" class="tombol garis" type="button">Muat ulang</button>
+          <span class="dorong"></span>
+          <button id="kosongkan-galat" class="tombol bahaya" type="button">Kosongkan laporan</button>
+        </div>
+        <div id="daftar-galat" class="daftar-galat"></div>
+        <p id="galat-kosong" class="kosong" hidden>Belum ada laporan galat.</p>
+      </section>
+
+      <section id="panel-jejak" class="panel" hidden>
+        <div class="baris-alat">
+          <button id="segarkan-jejak" class="tombol garis" type="button">Muat ulang</button>
+        </div>
+        <div class="tabel-bungkus">
+          <table class="tabel">
+            <thead><tr><th>Waktu</th><th>Tindakan</th><th>Pengguna</th><th>Oleh</th></tr></thead>
+            <tbody id="daftar-jejak"></tbody>
+          </table>
+        </div>
+        <p id="jejak-kosong" class="kosong" hidden>Belum ada tindakan admin.</p>
+      </section>
+    </main>
+  </div>
+
+  <!-- Rincian pengguna -->
+  <dialog id="dialog-pengguna" class="dialog">
+    <div class="dialog-kepala">
+      <h2 id="dp-email"></h2>
+      <button type="button" class="tutup" id="dp-tutup" aria-label="Tutup">×</button>
+    </div>
+    <div id="dp-lencana" class="lencana-baris"></div>
+    <dl id="dp-rincian" class="rincian"></dl>
+    <div class="aksi">
+      <button type="button" class="tombol utama" data-aksi="pro30">Beri Pro 30 hari</button>
+      <button type="button" class="tombol garis" data-aksi="pro365">Beri Pro 1 tahun</button>
+      <button type="button" class="tombol bahaya" data-aksi="cabut">Cabut Pro</button>
+      <button type="button" class="tombol garis" data-aksi="reset">Kirim kode reset sandi</button>
+      <button type="button" class="tombol bahaya" data-aksi="keluarkan">Keluarkan dari semua HP</button>
+    </div>
+  </dialog>
+
+  <div id="pesan" class="pesan" role="status" hidden></div>
+</body>
+</html>

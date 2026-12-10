@@ -17,6 +17,7 @@ pub mod langganan;
 pub mod pengaturan;
 pub mod referensi;
 pub mod resep;
+pub mod web_admin;
 
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts};
@@ -165,6 +166,11 @@ pub fn router(state: StateApp) -> Router {
 
     Router::new()
         .nest("/api", api)
+        // Web admin (berkas statis; datanya lewat /api/admin/* yang wajib login admin).
+        .route("/admin", get(web_admin::halaman))
+        .route("/admin/", get(web_admin::halaman))
+        .route("/admin/admin.js", get(web_admin::skrip))
+        .route("/admin/admin.css", get(web_admin::gaya))
         .fallback(tidak_dikenal)
         // Lapisan keamanan untuk semua respons.
         .layer(DefaultBodyLimit::max(BATAS_BODY))

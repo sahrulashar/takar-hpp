@@ -217,8 +217,13 @@ Jadikan akunmu admin (sekali saja, di server):
 .\target\debug\takar_server.exe admin emailmu@contoh.com
 ```
 
-Lalu di aplikasi: **Pengaturan → Admin** (tutup-buka aplikasi dulu jika menunya belum
-muncul). Cabut dengan `admin emailmu@contoh.com cabut`. Akun bukan admin tidak melihat
+Lalu buka **web admin** di browser PC dan masuk dengan email & sandi akun itu:
+
+- di PC ini: http://127.0.0.1:8080/admin
+- setelah server online: https://takar.sahrulashar.site/admin
+
+Menu yang sama juga ada di aplikasi: **Pengaturan → Admin** (tutup-buka aplikasi dulu
+jika menunya belum muncul). Akun yang bukan admin ditolak di halaman masuk web admin. Cabut dengan `admin emailmu@contoh.com cabut`. Akun bukan admin tidak melihat
 menunya, dan server menjawab 404 untuk semua alamat admin.
 
 - **Pengguna**: ringkasan (jumlah pengguna, Pro aktif, crash 24 jam), cari email/nama
