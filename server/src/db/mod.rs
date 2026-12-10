@@ -3,6 +3,7 @@
 //! Semua query dibatasi `usaha_id`, supaya data antar-usaha tidak tercampur.
 
 pub mod bahan;
+pub mod cadangan;
 pub mod channel;
 pub mod katalog;
 pub mod resep;

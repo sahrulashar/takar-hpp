@@ -152,10 +152,7 @@ class _FormBahanState extends ConsumerState<_FormBahan> {
     return (n == null || n <= 0) ? 'Isi harga beli' : null;
   }
 
-  String? _wajibJumlah(String? v) {
-    final n = parseJumlah(v ?? '');
-    return (n == null || n <= 0) ? 'Isi jumlah' : null;
-  }
+  String? _wajibJumlah(String? v) => cekJumlahWajib(v);
 
   String? _cekSusut(String? v) {
     if (v == null || v.trim().isEmpty) return null;
@@ -197,6 +194,7 @@ class _FormBahanState extends ConsumerState<_FormBahan> {
               controller: _nama,
               autofocus: _baru,
               textCapitalization: TextCapitalization.sentences,
+              inputFormatters: [batasHuruf(100)],
               decoration: const InputDecoration(
                 labelText: 'Nama bahan',
                 hintText: 'mis. Tepung terigu',
@@ -273,6 +271,7 @@ class _FormBahanState extends ConsumerState<_FormBahan> {
             TextFormField(
               controller: _kemasan,
               textCapitalization: TextCapitalization.sentences,
+              inputFormatters: [batasHuruf(50)],
               decoration: const InputDecoration(
                 labelText: 'Nama kemasan',
                 hintText: 'mis. karung, botol, pak',

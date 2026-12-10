@@ -49,3 +49,18 @@ double? parseJumlah(String teks) {
 
 /// Nilai awal isian jumlah: 250 → "250", 0.5 → "0,5".
 String teksJumlah(num nilai) => formatJumlah(nilai).replaceAll('.', '');
+
+/// Batas jumlah/kuantitas yang diterima server (1 miliar).
+const jumlahMaks = 1000000000;
+
+/// Validasi isian jumlah wajib: lebih dari 0 dan tidak terlalu besar.
+String? cekJumlahWajib(String? teks, {String kosong = 'Isi jumlah'}) {
+  final n = parseJumlah(teks ?? '');
+  if (n == null || n <= 0) return kosong;
+  if (n > jumlahMaks) return 'Jumlah terlalu besar';
+  return null;
+}
+
+/// Batasi panjang teks sesuai kolom di server.
+TextInputFormatter batasHuruf(int maks) =>
+    LengthLimitingTextInputFormatter(maks);

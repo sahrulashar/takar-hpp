@@ -3,6 +3,7 @@ import 'package:go_router/go_router.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/format_angka.dart';
+import '../../core/input_angka.dart';
 import '../../core/model.dart';
 import '../../core/takar_repo.dart';
 import '../../core/widgets.dart';
@@ -103,6 +104,7 @@ class _OnboardingPageState extends ConsumerState<OnboardingPage> {
           TextFormField(
             controller: _nama,
             textCapitalization: TextCapitalization.words,
+            inputFormatters: [batasHuruf(100)],
             decoration: const InputDecoration(
               labelText: 'Nama usaha',
               hintText: 'mis. Kue Bu Ani',

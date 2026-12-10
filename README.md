@@ -39,8 +39,12 @@ Migrasi berjalan otomatis. Server jalan di `http://127.0.0.1:8080` (cek: `/api/k
 adb reverse tcp:8080 tcp:8080
 flutter run
 ```
-`adb reverse` meneruskan `127.0.0.1:8080` di HP ke server di PC. Untuk server lain:
-`flutter run --dart-define=API_URL=https://alamat-server`.
+`adb reverse` meneruskan `127.0.0.1:8080` di HP ke server di PC. Alamat server lain
+(mis. PC di Wi-Fi yang sama) bisa diganti di aplikasi: **Lainnya → Data & server → Alamat server**.
+
+### 4. APK rilis & instal di HP
+Lihat [PANDUAN-INSTAL.md](PANDUAN-INSTAL.md): build APK per-ABI, server lewat Wi-Fi,
+backup/pulihkan data, dan kunci rilis.
 
 ## Test
 ```powershell
@@ -48,3 +52,7 @@ cd server
 cargo test
 ```
 Test database memakai `#[sqlx::test]`: setiap test mendapat database MySQL sementara sendiri.
+
+```powershell
+flutter test
+```

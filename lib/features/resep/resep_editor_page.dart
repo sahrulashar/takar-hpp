@@ -406,10 +406,7 @@ class _EditorState extends ConsumerState<_Editor> {
     }
   }
 
-  String? _wajibJumlah(String? v) {
-    final n = parseJumlah(v ?? '');
-    return (n == null || n <= 0) ? 'Isi jumlah' : null;
-  }
+  String? _wajibJumlah(String? v) => cekJumlahWajib(v);
 
   @override
   Widget build(BuildContext context) {
@@ -454,6 +451,7 @@ class _EditorState extends ConsumerState<_Editor> {
             controller: _nama,
             autofocus: _baru,
             textCapitalization: TextCapitalization.sentences,
+            inputFormatters: [batasHuruf(100)],
             decoration: const InputDecoration(
               labelText: 'Nama resep',
               hintText: 'mis. Nastar',
@@ -495,6 +493,7 @@ class _EditorState extends ConsumerState<_Editor> {
                 flex: 3,
                 child: TextFormField(
                   controller: _hasilSatuan,
+                  inputFormatters: [batasHuruf(30)],
                   decoration: InputDecoration(
                     labelText: 'Satuan',
                     suffixIcon: PopupMenuButton<String>(
@@ -591,6 +590,10 @@ class _EditorState extends ConsumerState<_Editor> {
             controller: _hargaJual,
             keyboardType: TextInputType.number,
             inputFormatters: [RupiahInputFormatter()],
+            validator: (v) =>
+                (v ?? '').trim().isNotEmpty && parseRupiah(v!) == 0
+                ? 'Harga jual harus lebih dari Rp0'
+                : null,
             decoration: InputDecoration(
               labelText: 'Harga jual per $satuanHasil',
               prefixText: 'Rp ',
@@ -732,6 +735,7 @@ class _KartuBiaya extends StatelessWidget {
                     controller: biaya.nama,
                     focusNode: biaya.fokus,
                     textCapitalization: TextCapitalization.sentences,
+                    inputFormatters: [batasHuruf(100)],
                     decoration: const InputDecoration(
                       labelText: 'Nama biaya',
                       hintText: 'mis. Gas & listrik',

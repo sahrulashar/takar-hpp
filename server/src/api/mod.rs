@@ -3,6 +3,7 @@
 //! Error selalu dikirim sebagai `{"kode": "...", "pesan": "..."}` dengan status HTTP yang sesuai.
 
 pub mod bahan;
+pub mod cadangan;
 pub mod dashboard;
 pub mod dto;
 pub mod fase5;
@@ -13,7 +14,7 @@ pub mod referensi;
 pub mod resep;
 
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{FromRequest, FromRequestParts};
+use axum::extract::{DefaultBodyLimit, FromRequest, FromRequestParts};
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
@@ -30,6 +31,9 @@ pub struct StateApp {
 }
 
 pub type HasilApi<T> = Result<Json<T>, TakarError>;
+
+/// Ukuran maksimal berkas cadangan yang diterima (20 MB).
+const BATAS_CADANGAN: usize = 20 * 1024 * 1024;
 
 pub fn router(state: StateApp) -> Router {
     let api = Router::new()
@@ -65,7 +69,13 @@ pub fn router(state: StateApp) -> Router {
         .route("/resep/{id}/harga-jual", put(harga::simpan_harga_jual))
         .route("/resep/{id}/bep", get(fase5::bep_resep))
         .route("/simulasi", get(fase5::simulasi))
-        .route("/hitung/hpp-draf", post(kalkulasi::hpp_draf));
+        .route("/hitung/hpp-draf", post(kalkulasi::hpp_draf))
+        .route(
+            "/cadangan",
+            get(cadangan::ekspor)
+                .post(cadangan::pulihkan)
+                .layer(DefaultBodyLimit::max(BATAS_CADANGAN)),
+        );
 
     Router::new()
         .nest("/api", api)

@@ -8,6 +8,7 @@ import '../../core/input_angka.dart';
 import '../../core/model.dart';
 import '../../core/takar_repo.dart';
 import '../../core/widgets.dart';
+import 'cadangan.dart';
 
 /// Pengaturan usaha (nama, target margin, pembulatan) & channel jual beserta komisinya.
 class PengaturanPage extends ConsumerStatefulWidget {
@@ -107,6 +108,7 @@ class _PengaturanPageState extends ConsumerState<PengaturanPage> {
         TextField(
           controller: _nama,
           textCapitalization: TextCapitalization.words,
+          inputFormatters: [batasHuruf(100)],
           onChanged: (_) => setState(() {}),
           decoration: const InputDecoration(labelText: 'Nama usaha'),
         ),
@@ -173,6 +175,16 @@ class _PengaturanPageState extends ConsumerState<PengaturanPage> {
           child: Text(_menyimpan ? 'Menyimpan…' : 'Simpan pengaturan'),
         ),
         const _BagianChannel(),
+        const JudulBagian('Data & server'),
+        Text(
+          'Backup menyimpan semua resep, bahan, channel, dan pengaturan ke '
+          'satu berkas. Simpan di Google Drive atau kirim ke WhatsApp sendiri.',
+          style: abu,
+        ),
+        const SizedBox(height: 8),
+        const TombolCadangan(),
+        const SizedBox(height: 8),
+        const BarisAlamatServer(),
       ],
     );
   }
@@ -329,6 +341,7 @@ class _DialogChannelState extends State<_DialogChannel> {
               controller: _nama,
               autofocus: widget.lama == null,
               textCapitalization: TextCapitalization.words,
+              inputFormatters: [batasHuruf(50)],
               decoration: const InputDecoration(
                 labelText: 'Nama channel',
                 hintText: 'mis. Titip di kantin',

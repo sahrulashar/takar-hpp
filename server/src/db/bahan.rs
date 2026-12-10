@@ -63,7 +63,7 @@ pub struct RiwayatHarga {
 }
 
 /// Rapikan & validasi input. Rust adalah penentu akhir validasi.
-fn rapikan(input: &InputBahan) -> Hasil<InputBahan> {
+pub(crate) fn rapikan(input: &InputBahan) -> Hasil<InputBahan> {
     let rapi = InputBahan {
         nama: teks_wajib(&input.nama, "Nama bahan", 100)?,
         kategori: kategori_resmi(&input.kategori, &KATEGORI_BAHAN)?,

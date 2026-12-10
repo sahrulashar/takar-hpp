@@ -827,3 +827,22 @@ class Simulasi {
   final int hargaBaru;
   final List<DampakResep> resep;
 }
+
+/// Jumlah data yang dipulihkan dari berkas cadangan.
+class HasilPulih {
+  const HasilPulih({
+    required this.bahan,
+    required this.resep,
+    required this.channel,
+  });
+
+  factory HasilPulih.fromJson(Map<String, dynamic> j) => HasilPulih(
+    bahan: j['bahan'] as int,
+    resep: j['resep'] as int,
+    channel: j['channel'] as int,
+  );
+
+  final int bahan;
+  final int resep;
+  final int channel;
+}

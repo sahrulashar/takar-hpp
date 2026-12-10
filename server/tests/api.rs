@@ -627,3 +627,148 @@ async fn sub_resep_lewat_api(pool: MySqlPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
     assert_eq!(e["pesan"], "Resep tidak boleh saling memakai");
 }
+
+/// Ringkasan isi usaha yang tidak bergantung pada id: untuk membandingkan sebelum/sesudah pulih.
+async fn potret(app: &Router) -> Value {
+    let (_, resep) = kirim(app, "GET", "/api/resep", None).await;
+    let (_, bahan) = kirim(app, "GET", "/api/bahan", None).await;
+    let (_, pengaturan) = kirim(app, "GET", "/api/pengaturan", None).await;
+    let (_, channel) = kirim(app, "GET", "/api/channel", None).await;
+    let mut riwayat = Vec::new();
+    for b in bahan.as_array().unwrap() {
+        let id = b["id"].as_i64().unwrap();
+        let (_, r) = kirim(app, "GET", &format!("/api/bahan/{id}/riwayat"), None).await;
+        riwayat.push(json!([b["nama"], r.as_array().unwrap().len()]));
+    }
+    json!({
+        "resep": resep.as_array().unwrap().iter()
+            .map(|r| json!([r["nama"], r["hpp_per_porsi"], r["harga_jual"], r["status"]]))
+            .collect::<Vec<_>>(),
+        "bahan": bahan.as_array().unwrap().iter()
+            .map(|b| json!([b["nama"], b["harga_beli"], b["jumlah_beli"], b["satuan_beli"]]))
+            .collect::<Vec<_>>(),
+        "riwayat": riwayat,
+        "pengaturan": pengaturan,
+        "channel": channel.as_array().unwrap().iter()
+            .map(|c| json!([c["nama"], c["komisi_persen"], c["bawaan"]]))
+            .collect::<Vec<_>>(),
+    })
+}
+
+#[sqlx::test]
+async fn cadangan_dan_pulihkan(pool: MySqlPool) {
+    let app = siapkan(pool.clone()).await;
+    let (ids, _) = isi_nastar(&app).await;
+    // Sub-resep + perubahan harga (riwayat 2 baris) + pengaturan & komisi
+    let (status, selai) = kirim(
+        &app,
+        "POST",
+        "/api/resep",
+        Some(json!({
+            "nama": "Selai rumahan", "kategori": "Lainnya",
+            "hasil_jumlah": 500, "hasil_satuan": "g",
+            "item": [ { "bahan_id": ids[2], "jumlah": 250, "satuan": "g" } ],
+            "biaya_lain": [ { "nama": "Gas", "nominal": 2000, "basis": "PER_BATCH" } ]
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{selai}");
+    let (status, kue) = kirim(
+        &app,
+        "POST",
+        "/api/resep",
+        Some(json!({
+            "nama": "Kue selai", "kategori": "Kue",
+            "hasil_jumlah": 10, "hasil_satuan": "pcs", "harga_jual": 3000,
+            "catatan": "Panggang 20 menit",
+            "item": [ { "sub_resep_id": selai["id"], "jumlah": 200, "satuan": "g" } ],
+            "biaya_lain": []
+        })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED, "{kue}");
+    kirim(
+        &app,
+        "POST",
+        "/api/bahan/harga-massal",
+        Some(json!({ "perubahan": [ { "bahan_id": ids[1], "harga_beli": 100_000 } ] })),
+    )
+    .await;
+    kirim(
+        &app,
+        "PUT",
+        "/api/pengaturan",
+        Some(json!({
+            "nama_usaha": "Kue Bu Ani", "target_margin_persen": 45.0, "pembulatan": 1000,
+            "biaya_tetap_bulanan": 1_500_000, "onboarding_selesai": true
+        })),
+    )
+    .await;
+    let (_, ch) = kirim(&app, "GET", "/api/channel", None).await;
+    let gofood = ch[1]["id"].as_i64().unwrap();
+    kirim(
+        &app,
+        "PUT",
+        &format!("/api/channel/{gofood}"),
+        Some(json!({ "nama": "GoFood", "komisi_persen": 20.0 })),
+    )
+    .await;
+    let sebelum = potret(&app).await;
+
+    let (status, berkas) = kirim(&app, "GET", "/api/cadangan", None).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(berkas["format"], "takar-cadangan");
+    assert_eq!(berkas["versi"], 1);
+    assert_eq!(berkas["bahan"].as_array().unwrap().len(), 5);
+    assert_eq!(berkas["resep"].as_array().unwrap().len(), 3);
+
+    // Pulihkan ke usaha lain yang masih kosong → isinya sama persis
+    let usaha_baru = db::usaha::buat(&pool, "").await.unwrap();
+    let app2 = router(StateApp {
+        pool: pool.clone(),
+        usaha_id: usaha_baru,
+    });
+    let (status, r) = kirim(&app2, "POST", "/api/cadangan", Some(berkas.clone())).await;
+    assert_eq!(status, StatusCode::OK, "{r}");
+    assert_eq!(r, json!({ "bahan": 5, "resep": 3, "channel": 4 }));
+    assert_eq!(potret(&app2).await, sebelum);
+    let (_, d) = kirim(&app2, "GET", "/api/resep", None).await;
+    let kue2 = d
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["nama"] == "Kue selai")
+        .unwrap();
+    let (_, detail) = kirim(&app2, "GET", &format!("/api/resep/{}", kue2["id"]), None).await;
+    assert_eq!(detail["catatan"], "Panggang 20 menit");
+
+    // Pulihkan ke usaha yang sama (mengganti datanya) juga aman
+    let (status, _) = kirim(&app, "POST", "/api/cadangan", Some(berkas.clone())).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(potret(&app).await, sebelum);
+
+    // Berkas rusak ditolak dan data lama tetap utuh
+    let mut rusak = berkas.clone();
+    rusak["resep"][0]["item"][0]["bahan_id"] = json!(999_999);
+    let (status, e) = kirim(&app, "POST", "/api/cadangan", Some(rusak)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+    assert!(e["pesan"].as_str().unwrap().contains("Nastar"), "{e}");
+
+    let mut siklus = berkas.clone();
+    let id_kue = siklus["resep"][2]["id"].clone();
+    siklus["resep"][1]["item"] =
+        json!([ { "sub_resep_id": id_kue, "jumlah": 1, "satuan": "pcs" } ]);
+    let (status, e) = kirim(&app, "POST", "/api/cadangan", Some(siklus)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{e}");
+
+    let mut asing = berkas.clone();
+    asing["format"] = json!("lain");
+    let (status, e) = kirim(&app, "POST", "/api/cadangan", Some(asing)).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(e["pesan"], "Berkas ini bukan cadangan Takar");
+
+    let (status, _) = kirim(&app, "POST", "/api/cadangan", Some(json!({ "isi": 1 }))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+
+    assert_eq!(potret(&app).await, sebelum);
+}

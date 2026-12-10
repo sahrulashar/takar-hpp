@@ -37,7 +37,7 @@ pub async fn ambil(pool: &MySqlPool, usaha_id: i64, id: i64) -> Hasil<Channel> {
     .ok_or_else(|| TakarError::tidak_ditemukan("Channel tidak ditemukan"))
 }
 
-fn rapikan(nama: &str, komisi_persen: Decimal) -> Hasil<String> {
+pub(crate) fn rapikan(nama: &str, komisi_persen: Decimal) -> Hasil<String> {
     let nama = teks_wajib(nama, "Nama channel", 50)?;
     validasi_komisi(komisi_persen)?;
     Ok(nama)

@@ -1,8 +1,10 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- Takar mengambil data dari server (Rust + MySQL) -->
+    <!-- Takar mengambil data dari server (Rust + MySQL). Server di jaringan lokal
+         (mis. http://192.168.1.5:8080) memakai HTTP biasa, jadi cleartext diizinkan. -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <application
-        android:label="takar"
+        android:label="Takar"
+        android:usesCleartextTraffic="true"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

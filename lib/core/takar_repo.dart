@@ -1,5 +1,6 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import 'alamat_server.dart';
 import 'api_client.dart';
 import 'model.dart';
 
@@ -129,9 +130,24 @@ class TakarRepo {
   }
 
   Future<void> hapusChannel(int id) => _api.delete('/channel/$id');
+
+  /// Cek server bisa dihubungi.
+  Future<void> kesehatan() => _api.get('/kesehatan');
+
+  /// Seluruh data usaha sebagai isi berkas cadangan (JSON).
+  Future<Map<String, dynamic>> cadangan() async =>
+      await _api.get('/cadangan') as Map<String, dynamic>;
+
+  /// Ganti seluruh data dengan isi berkas cadangan.
+  Future<HasilPulih> pulihkan(Map<String, dynamic> isi) async =>
+      HasilPulih.fromJson(
+        await _api.post('/cadangan', isi) as Map<String, dynamic>,
+      );
 }
 
-final repoProvider = Provider<TakarRepo>((ref) => TakarRepo(ApiClient()));
+final repoProvider = Provider<TakarRepo>(
+  (ref) => TakarRepo(ApiClient(alamat: ref.watch(alamatServerProvider))),
+);
 
 final referensiProvider = FutureProvider<Referensi>(
   (ref) => ref.watch(repoProvider).referensi(),

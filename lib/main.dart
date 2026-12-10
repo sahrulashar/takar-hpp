@@ -4,14 +4,20 @@ import 'package:material_ui/material_ui.dart';
 
 import 'app/router.dart';
 import 'app/theme.dart';
+import 'core/alamat_server.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   await initializeDateFormatting('id_ID');
+  final alamat = await bacaAlamatTersimpan();
   runApp(
     // Tanpa coba-ulang otomatis: error koneksi langsung ditampilkan
     // dengan tombol "Coba lagi".
-    ProviderScope(retry: (_, _) => null, child: const TakarApp()),
+    ProviderScope(
+      retry: (_, _) => null,
+      overrides: [alamatAwalProvider.overrideWithValue(alamat)],
+      child: const TakarApp(),
+    ),
   );
 }
 

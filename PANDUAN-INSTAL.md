@@ -1,0 +1,139 @@
+# Panduan instal Takar di HP
+
+Takar terdiri dari dua bagian:
+
+- **Server** (Rust + MySQL), berjalan di PC. Semua data dan perhitungan ada di sini.
+- **Aplikasi Android** (APK), dipasang di HP dan mengambil data dari server.
+
+HP dan PC harus bisa saling terhubung: lewat **Wi-Fi yang sama**, atau lewat **kabel USB**.
+
+---
+
+## 1. Buat APK
+
+Jalankan di folder `takar`:
+
+```powershell
+flutter build apk --release --split-per-abi
+```
+
+Hasilnya ada di `build\app\outputs\flutter-apk\`:
+
+| Berkas | Untuk |
+|---|---|
+| `app-arm64-v8a-release.apk` | **Hampir semua HP Android sekarang** (pilih ini dulu) |
+| `app-armeabi-v7a-release.apk` | HP Android lama (32-bit) |
+| `app-x86_64-release.apk` | Emulator di PC |
+
+Kalau APK arm64 gagal dipasang ("Aplikasi tidak kompatibel"), pakai yang armeabi-v7a.
+
+## 2. Jalankan server di PC
+
+### Lewat Wi-Fi (HP tidak perlu dicolok)
+
+1. Di `server\.env`, ubah alamat supaya server bisa diakses dari jaringan:
+
+   ```
+   TAKAR_ALAMAT=0.0.0.0:8080
+   ```
+
+2. Izinkan port 8080 di Windows Firewall (sekali saja, PowerShell **sebagai Administrator**):
+
+   ```powershell
+   New-NetFirewallRule -DisplayName "Takar server" -Direction Inbound -Protocol TCP -LocalPort 8080 -Action Allow -Profile Private
+   ```
+
+   Pastikan jaringan Wi-Fi di PC berjenis **Private** (Pengaturan → Jaringan & Internet → Wi-Fi → Properti).
+
+3. Jalankan server:
+
+   ```powershell
+   cd server
+   cargo run --release
+   ```
+
+4. Cari alamat IP PC. Lihat baris **IPv4 Address** pada adaptor Wi-Fi, misalnya `192.168.1.5`:
+
+   ```powershell
+   ipconfig
+   ```
+
+5. Cek dari browser HP: buka `http://192.168.1.5:8080/api/kesehatan`. Kalau muncul `{"status":"ok",...}`, server bisa dihubungi.
+
+### Lewat kabel USB
+
+Biarkan `TAKAR_ALAMAT=127.0.0.1:8080`, jalankan server, colokkan HP (USB debugging menyala), lalu:
+
+```powershell
+adb reverse tcp:8080 tcp:8080
+```
+
+Perintah ini harus diulang setiap kali HP dicolok ulang.
+
+## 3. Pasang APK di HP
+
+**Cara A, tanpa kabel:** kirim berkas APK ke HP (WhatsApp ke diri sendiri, Google Drive, atau kabel data), lalu ketuk berkasnya. Android akan meminta izin **"Instal aplikasi tidak dikenal"** untuk aplikasi yang membuka berkas itu (mis. File Manager). Izinkan, lalu ketuk **Instal**.
+
+**Cara B, dengan kabel:**
+
+```powershell
+adb install -r build\app\outputs\flutter-apk\app-arm64-v8a-release.apk
+```
+
+Google Play Protect mungkin memberi peringatan karena aplikasi tidak berasal dari Play Store. Pilih **Tetap instal**.
+
+## 4. Sambungkan aplikasi ke server
+
+Buka Takar → **Lainnya** (ikon kotak di kanan bawah) → bagian **Data & server** → **Alamat server**.
+
+- Lewat Wi-Fi: isi `192.168.1.5:8080` (ganti dengan IP PC kamu), lalu **Simpan**. Akan muncul pesan "Terhubung ke server".
+- Lewat USB: pilih **Pakai bawaan** (`127.0.0.1:8080`).
+
+Kalau muncul "Tidak bisa terhubung ke server", periksa:
+
+- server masih berjalan,
+- HP dan PC di Wi-Fi yang sama,
+- aturan firewall sudah dibuat,
+- IP PC tidak berubah (IP bisa berganti setelah router dinyalakan ulang).
+
+## 5. Backup & pulihkan data
+
+Di **Lainnya → Data & server**:
+
+- **Backup data** membuat berkas `takar-cadangan-TANGGAL.json` berisi semua resep, bahan, riwayat harga, channel, dan pengaturan. Simpan ke Google Drive, atau kirim ke WhatsApp sendiri.
+- **Pulihkan** memilih berkas cadangan lalu **mengganti semua data** dengan isinya. Aplikasi meminta konfirmasi dulu. Berkas yang rusak atau bukan cadangan Takar ditolak, dan data lama tetap utuh.
+
+Cadangan juga bisa diambil langsung dari PC: buka `http://127.0.0.1:8080/api/cadangan` di browser, lalu simpan halamannya.
+
+## 6. (Opsional) Kunci rilis sendiri
+
+Tanpa pengaturan tambahan, APK rilis ditandatangani dengan kunci debug. Itu cukup untuk dipakai sendiri, tapi tidak bisa diunggah ke Play Store. Untuk membuat kunci sendiri:
+
+1. Buat keystore. Password dipilih sendiri dan **jangan sampai hilang**:
+
+   ```powershell
+   keytool -genkey -v -keystore $env:USERPROFILE\takar-rilis.jks -keyalg RSA -keysize 2048 -validity 10000 -alias takar
+   ```
+
+2. Buat berkas `android\key.properties`. Berkas ini otomatis diabaikan git, jadi jangan dibagikan:
+
+   ```
+   storeFile=C:/Users/NAMA/takar-rilis.jks
+   storePassword=PASSWORD_KEYSTORE
+   keyAlias=takar
+   keyPassword=PASSWORD_KUNCI
+   ```
+
+3. Build ulang APK (langkah 1).
+
+APK dengan kunci baru tidak bisa memperbarui APK lama yang memakai kunci debug. Hapus aplikasi lama dulu. Data tidak ikut hilang karena tersimpan di server.
+
+## 7. Ikon & layar pembuka
+
+Gambar ikon dibuat oleh `tool\buat_ikon.ps1`. Kalau gambarnya diubah, buat ulang ikon dan layar pembuka:
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tool\buat_ikon.ps1
+dart run flutter_launcher_icons
+dart run flutter_native_splash:create
+```
