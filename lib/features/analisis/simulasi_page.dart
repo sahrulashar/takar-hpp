@@ -155,11 +155,7 @@ class _IsiSimulasiState extends ConsumerState<_IsiSimulasi> {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              const Icon(
-                LucideIcons.shieldCheck,
-                size: 13,
-                color: Color(0xFF1F3F9E),
-              ),
+              const Icon(LucideIcons.lock, size: 13, color: Color(0xFF1F3F9E)),
               const SizedBox(width: 4),
               Text(
                 'Data aman',
@@ -310,7 +306,7 @@ class _IsiSimulasiState extends ConsumerState<_IsiSimulasi> {
                     ),
                     Text(
                       formatRupiah(sim.hargaBaru),
-                      style: gayaTeks(size: 18, weight: FontWeight.w700),
+                      style: gayaTeks(size: 20, weight: FontWeight.w700),
                     ),
                   ],
                 ),
@@ -319,7 +315,7 @@ class _IsiSimulasiState extends ConsumerState<_IsiSimulasi> {
           SliderTheme(
             data: SliderTheme.of(context).copyWith(
               activeTrackColor: _biru,
-              inactiveTrackColor: TileWarna.biru.latar,
+              inactiveTrackColor: AppColors.neutralTile,
               thumbColor: _biru,
               overlayColor: _biru.withValues(alpha: 0.12),
             ),
@@ -431,7 +427,7 @@ class _BarisDampak extends StatelessWidget {
     final (ikon, warna) = ikonKategori(r.kategori);
     final margin = (r.marginLama == null || r.marginBaru == null)
         ? null
-        : '${formatPersen(r.marginLama!)} → ${formatPersen(r.marginBaru!)}';
+        : '${persenBulat(r.marginLama!)} → ${persenBulat(r.marginBaru!)}';
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
       decoration: BoxDecoration(
@@ -455,19 +451,19 @@ class _BarisDampak extends StatelessWidget {
                 const SizedBox(height: 2),
                 Text.rich(
                   TextSpan(
-                    text: 'HPP ${formatRupiah(r.hppLama)} → ',
+                    text: '${formatRupiah(r.hppLama)} → ',
                     children: [
                       TextSpan(
                         text: formatRupiah(r.hppBaru),
                         style: gayaTeks(
-                          size: 12,
-                          weight: FontWeight.w600,
+                          size: 13,
+                          weight: FontWeight.w700,
                           color: AppColors.ink,
                         ),
                       ),
                     ],
                   ),
-                  style: gayaTeks(size: 12, color: AppColors.muted),
+                  style: gayaTeks(size: 13, color: AppColors.muted),
                 ),
               ],
             ),
@@ -485,7 +481,7 @@ class _BarisDampak extends StatelessWidget {
                   scale: anim,
                   child: FadeTransition(opacity: anim, child: anak),
                 ),
-                child: StatusChip(r.statusBaru, key: ValueKey(r.statusBaru)),
+                child: LabelStatus(r.statusBaru, key: ValueKey(r.statusBaru)),
               ),
             ],
           ),

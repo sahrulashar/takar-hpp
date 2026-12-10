@@ -67,7 +67,8 @@ pub async fn riwayat(
 /// POST /api/bahan/harga-massal: "Update harga pasar hari ini".
 ///
 /// Semua harga disimpan dalam satu transaksi. Hasilnya daftar resep yang HPP-nya berubah,
-/// lengkap dengan status sebelum & sesudah.
+/// lengkap dengan status sebelum & sesudah. Dengan `pratinjau`, transaksinya dibatalkan
+/// sehingga hanya dampaknya yang dihitung (untuk "N resep ikut terdampak" sebelum simpan).
 pub async fn harga_massal(
     State(app): State<StateApp>, sesi: Sesi,
     JsonMasuk(dto): JsonMasuk<InputHargaMassalDto>,
@@ -85,7 +86,11 @@ pub async fn harga_massal(
     let lama = katalog::muat_di(&mut tx, sesi.usaha_id).await?;
     let jumlah_diubah = bahan::ubah_harga_massal(&mut tx, sesi.usaha_id, &perubahan).await?;
     let baru = katalog::muat_di(&mut tx, sesi.usaha_id).await?;
-    tx.commit().await?;
+    if dto.pratinjau {
+        tx.rollback().await?;
+    } else {
+        tx.commit().await?;
+    }
 
     let kategori = resep::peta_kategori(&app.pool, sesi.usaha_id).await?;
     let resep = bandingkan_katalog(&lama, &baru, target)?

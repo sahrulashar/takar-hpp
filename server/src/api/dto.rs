@@ -408,6 +408,15 @@ impl TryFrom<&RincianHpp> for RincianHppDto {
 }
 
 /// Hitung HPP resep yang sedang diedit (belum disimpan).
+/// Hasil `POST /api/hitung/biaya-bahan`.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct BiayaBahanDto {
+    /// Rupiah per [`satuan`](Self::satuan), dibulatkan 2 desimal (hanya untuk tampilan).
+    pub biaya_per_satuan: f64,
+    /// "gram", "ml", atau satuan hitungan (mis. "butir").
+    pub satuan: String,
+}
+
 /// Hasil `POST /api/hitung/hpp-draf`: rincian HPP + status margin jual langsung.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct HppDrafDto {
@@ -564,6 +573,9 @@ pub struct HargaBahanDto {
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct InputHargaMassalDto {
     pub perubahan: Vec<HargaBahanDto>,
+    /// `true`: hitung dampaknya saja, tidak ada yang disimpan.
+    #[serde(default)]
+    pub pratinjau: bool,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]

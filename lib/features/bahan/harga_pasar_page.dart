@@ -1,17 +1,26 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:go_router/go_router.dart';
+import 'package:intl/intl.dart';
+import 'package:lucide_icons_flutter/lucide_icons.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../app/theme.dart';
+import '../../core/desain.dart';
 import '../../core/format_angka.dart';
 import '../../core/input_angka.dart';
 import '../../core/model.dart';
 import '../../core/takar_repo.dart';
 import '../../core/widgets.dart';
 
-/// "Update harga pasar hari ini": semua bahan dalam satu layar, harga langsung diedit,
-/// lalu tampilkan resep yang terdampak.
+/// "Harga pasar hari ini" (design/layar/08): semua bahan dalam satu layar,
+/// harga langsung diedit, lalu tampilkan resep yang terdampak.
 class HargaPasarPage extends ConsumerStatefulWidget {
-  const HargaPasarPage({super.key});
+  const HargaPasarPage({super.key, this.sekarang});
+
+  /// Untuk test: tanggal di judul.
+  final DateTime? sekarang;
 
   @override
   ConsumerState<HargaPasarPage> createState() => _HargaPasarPageState();
@@ -19,12 +28,18 @@ class HargaPasarPage extends ConsumerStatefulWidget {
 
 class _HargaPasarPageState extends ConsumerState<HargaPasarPage> {
   final Map<int, TextEditingController> _harga = {};
-  String _cari = '';
+  List<Bahan> _semua = const [];
   bool _menyimpan = false;
   HasilHargaMassal? _hasil;
 
+  /// Jumlah resep yang ikut terdampak oleh perubahan sekarang (pratinjau server).
+  int? _terdampak;
+  String _tandaPratinjau = '';
+  Timer? _tunda;
+
   @override
   void dispose() {
+    _tunda?.cancel();
     for (final c in _harga.values) {
       c.dispose();
     }
@@ -33,7 +48,10 @@ class _HargaPasarPageState extends ConsumerState<HargaPasarPage> {
 
   TextEditingController _kontrol(Bahan b) => _harga.putIfAbsent(b.id, () {
     final c = TextEditingController(text: formatJumlah(b.hargaBeli));
-    c.addListener(() => setState(() {}));
+    c.addListener(() {
+      setState(() {});
+      _jadwalkanPratinjau();
+    });
     return c;
   });
 
@@ -51,8 +69,37 @@ class _HargaPasarPageState extends ConsumerState<HargaPasarPage> {
     return h == null || h <= 0;
   });
 
+  /// Hitung "N resep ikut terdampak" sebentar setelah harga berhenti diketik.
+  void _jadwalkanPratinjau() {
+    _tunda?.cancel();
+    _tunda = Timer(const Duration(milliseconds: 500), _pratinjau);
+  }
+
+  Future<void> _pratinjau() async {
+    final perubahan = _perubahan(_semua);
+    final tanda = perubahan.toString();
+    if (tanda == _tandaPratinjau) return;
+    _tandaPratinjau = tanda;
+    if (perubahan.isEmpty || _adaKosong(_semua)) {
+      setState(() => _terdampak = null);
+      return;
+    }
+    try {
+      final hasil = await ref
+          .read(repoProvider)
+          .updateHargaMassal(perubahan, pratinjau: true);
+      if (!mounted || tanda != _tandaPratinjau) return;
+      setState(() => _terdampak = hasil.resep.length);
+    } catch (_) {
+      // Hanya pratinjau: kalau gagal, barisnya disembunyikan.
+      if (!mounted || tanda != _tandaPratinjau) return;
+      setState(() => _terdampak = null);
+    }
+  }
+
   Future<void> _simpan(List<Bahan> semua) async {
     FocusScope.of(context).unfocus();
+    _tunda?.cancel();
     setState(() => _menyimpan = true);
     try {
       final hasil = await ref
@@ -78,7 +125,12 @@ class _HargaPasarPageState extends ConsumerState<HargaPasarPage> {
 
     final bahan = ref.watch(daftarBahanProvider);
     final semua = bahan.value ?? const <Bahan>[];
+    _semua = semua;
     final berubah = _perubahan(semua);
+    final tanggal = DateFormat(
+      'EEEE, d MMMM',
+      'id_ID',
+    ).format(widget.sekarang ?? DateTime.now());
     return PopScope(
       canPop: berubah.isEmpty,
       onPopInvokedWithResult: (sudah, _) async {
@@ -92,76 +144,154 @@ class _HargaPasarPageState extends ConsumerState<HargaPasarPage> {
         if (buang && context.mounted) context.pop();
       },
       child: Scaffold(
-        appBar: AppBar(title: const Text('Update harga pasar')),
-        body: switch (bahan) {
-          AsyncData(:final value) when value.isEmpty => KeadaanKosong(
-            ikon: Icons.inventory_2_outlined,
-            pesan:
-                'Belum ada bahan. Tambahkan bahan dulu, lalu harganya bisa '
-                'diperbarui di sini setiap habis belanja.',
-            aksi: FilledButton.icon(
-              onPressed: () => context.push('/bahan/baru'),
-              icon: const Icon(Icons.add),
-              label: const Text('Tambah bahan'),
+        backgroundColor: AppColors.page,
+        body: PatternBackground(
+          lingkaranAtas: TileWarna.biru.latar,
+          lingkaranBawah: TileWarna.lime.latar,
+          ikon: const [LucideIcons.rotateCw],
+          child: SafeArea(
+            child: Column(
+              children: [
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
+                  child: _Kepala(tanggal: tanggal),
+                ),
+                Expanded(
+                  child: switch (bahan) {
+                    AsyncData(:final value) when value.isEmpty => KeadaanKosong(
+                      ikon: LucideIcons.shoppingBasket,
+                      pesan:
+                          'Belum ada bahan. Tambahkan bahan dulu, lalu '
+                          'harganya bisa diperbarui di sini setiap habis '
+                          'belanja.',
+                      aksi: FilledButton.icon(
+                        onPressed: () => context.push('/bahan/baru'),
+                        icon: const Icon(LucideIcons.plus),
+                        label: const Text('Tambah bahan'),
+                      ),
+                    ),
+                    AsyncData(:final value) => _daftar(value),
+                    AsyncError(:final error) => TampilanGalat(
+                      galat: error,
+                      onCoba: () => ref.invalidate(daftarBahanProvider),
+                    ),
+                    _ => const Center(
+                      child: CircularProgressIndicator(color: AppColors.ink),
+                    ),
+                  },
+                ),
+                if (semua.isNotEmpty)
+                  _PanelSimpan(
+                    jumlah: berubah.length,
+                    terdampak: _terdampak,
+                    adaKosong: _adaKosong(semua),
+                    menyimpan: _menyimpan,
+                    onSimpan: () => _simpan(semua),
+                  ),
+              ],
             ),
           ),
-          AsyncData(:final value) => Column(
-            children: [
-              Expanded(child: _daftar(context, value)),
-              _PanelSimpan(
-                jumlah: berubah.length,
-                adaKosong: _adaKosong(value),
-                menyimpan: _menyimpan,
-                onSimpan: () => _simpan(value),
-              ),
-            ],
-          ),
-          AsyncError(:final error) => TampilanGalat(
-            galat: error,
-            onCoba: () => ref.invalidate(daftarBahanProvider),
-          ),
-          _ => const Center(child: CircularProgressIndicator()),
-        },
+        ),
       ),
     );
   }
 
-  Widget _daftar(BuildContext context, List<Bahan> semua) {
-    final kata = _cari.trim().toLowerCase();
-    final tampil = [
-      for (final b in semua)
-        if (kata.isEmpty || b.nama.toLowerCase().contains(kata)) b,
-    ];
-    return ListView.builder(
-      padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-      itemCount: tampil.length + 1,
+  Widget _daftar(List<Bahan> semua) {
+    return ListView.separated(
+      padding: const EdgeInsets.fromLTRB(20, 16, 20, 16),
+      itemCount: semua.length + 1,
+      separatorBuilder: (_, i) => SizedBox(height: i == 0 ? 14 : 8),
       itemBuilder: (context, i) {
-        if (i == 0) {
-          return Padding(
-            padding: const EdgeInsets.fromLTRB(4, 0, 4, 8),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  'Ubah harga yang berbeda dari struk belanja hari ini. '
-                  'Ukuran kemasan tetap sama.',
-                  style: Theme.of(context).textTheme.bodyMedium,
-                ),
-                const SizedBox(height: 8),
-                TextField(
-                  decoration: const InputDecoration(
-                    hintText: 'Cari bahan…',
-                    prefixIcon: Icon(Icons.search),
-                  ),
-                  onChanged: (v) => setState(() => _cari = v),
-                ),
-              ],
-            ),
-          );
-        }
-        final b = tampil[i - 1];
+        if (i == 0) return const _Petunjuk();
+        final b = semua[i - 1];
         return _BarisHarga(bahan: b, kontrol: _kontrol(b));
       },
+    );
+  }
+}
+
+class _Kepala extends StatelessWidget {
+  const _Kepala({required this.tanggal});
+
+  final String tanggal;
+
+  @override
+  Widget build(BuildContext context) {
+    return Row(
+      children: [
+        Tekan(
+          label: 'Kembali',
+          onTap: () => Navigator.maybePop(context),
+          child: Container(
+            width: 44,
+            height: 44,
+            decoration: BoxDecoration(
+              color: AppColors.card,
+              borderRadius: BorderRadius.circular(14),
+            ),
+            child: const Icon(
+              LucideIcons.arrowLeft,
+              size: 20,
+              color: AppColors.ink,
+            ),
+          ),
+        ),
+        const SizedBox(width: 12),
+        Expanded(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Semantics(
+                header: true,
+                child: Text(
+                  'Harga pasar hari ini',
+                  style: gayaJudul(size: 21, height: 1.1),
+                ),
+              ),
+              Text(tanggal, style: gayaTeks(size: 12, color: AppColors.muted)),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+class _Petunjuk extends StatelessWidget {
+  const _Petunjuk();
+
+  @override
+  Widget build(BuildContext context) {
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+      decoration: BoxDecoration(
+        color: AppColors.ink,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        children: [
+          Container(
+            width: 32,
+            height: 32,
+            decoration: BoxDecoration(
+              color: AppColors.inkSoft,
+              borderRadius: BorderRadius.circular(10),
+            ),
+            child: const Icon(
+              LucideIcons.shoppingBasket,
+              size: 17,
+              color: AppColors.lime,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Text(
+              'Ketik harga terbaru dari pasar. Yang tidak berubah, biarkan saja.',
+              style: gayaTeks(size: 13, color: const Color(0xFFD9DCD4)),
+            ),
+          ),
+        ],
+      ),
     );
   }
 }
@@ -174,113 +304,216 @@ class _BarisHarga extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tema = Theme.of(context);
+    final (ikon, warna) = ikonKategori(bahan.kategori);
     final baru = parseRupiah(kontrol.text);
     final kosong = baru == null || baru <= 0;
     final berubah = !kosong && baru != bahan.hargaBeli;
-    final abu = tema.textTheme.bodySmall?.copyWith(
-      color: tema.colorScheme.onSurfaceVariant,
-    );
-    return Card(
-      color: berubah ? tema.colorScheme.primaryContainer : null,
-      child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 10, 12, 10),
-        child: Row(
-          children: [
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    bahan.nama,
-                    style: tema.textTheme.titleMedium?.copyWith(
-                      fontWeight: FontWeight.w600,
+    final ukuran = bahan.jumlahBeli == 1
+        ? bahan.satuanBeli
+        : '${formatJumlah(bahan.jumlahBeli)} ${bahan.satuanBeli}';
+    final kemasan = bahan.namaKemasan == null ? '' : ' (${bahan.namaKemasan})';
+    final redup = gayaTeks(size: 11, color: AppColors.muted);
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: AppColors.card,
+        borderRadius: BorderRadius.circular(18),
+      ),
+      child: Row(
+        children: [
+          IconTile(ikon: ikon, warna: warna, ukuran: 40),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  bahan.nama,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: gayaTeks(size: 14, weight: FontWeight.w700),
+                ),
+                Text.rich(
+                  TextSpan(
+                    style: redup,
+                    children: [
+                      TextSpan(text: 'per $ukuran$kemasan'),
+                      if (berubah) ...[
+                        const TextSpan(text: ' · dulu '),
+                        TextSpan(
+                          text: formatRupiah(bahan.hargaBeli),
+                          style: redup.copyWith(
+                            decoration: TextDecoration.lineThrough,
+                          ),
+                        ),
+                      ],
+                      if (kosong)
+                        TextSpan(
+                          text: ' · Isi harga',
+                          style: redup.copyWith(
+                            color: TileWarna.merah.ikon,
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          AnimatedContainer(
+            duration: AppMotion.of(context, AppMotion.fast),
+            width: 118,
+            height: 40,
+            padding: const EdgeInsets.symmetric(horizontal: 10),
+            decoration: BoxDecoration(
+              color: berubah ? TileWarna.lime.latar : AppColors.page,
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(
+                width: 2,
+                color: kosong
+                    ? TileWarna.merah.ikon
+                    : berubah
+                    ? AppColors.ink
+                    : Colors.transparent,
+              ),
+            ),
+            child: Row(
+              children: [
+                Text(
+                  'Rp',
+                  style: gayaTeks(
+                    size: 12,
+                    weight: FontWeight.w600,
+                    color: berubah ? AppColors.limeDeep : AppColors.muted,
+                  ),
+                ),
+                const SizedBox(width: 3),
+                Expanded(
+                  child: Semantics(
+                    label: 'Harga ${bahan.nama}',
+                    child: TextField(
+                      controller: kontrol,
+                      keyboardType: TextInputType.number,
+                      inputFormatters: [RupiahInputFormatter()],
+                      style: gayaTeks(weight: FontWeight.w700),
+                      decoration: const InputDecoration(
+                        border: InputBorder.none,
+                        enabledBorder: InputBorder.none,
+                        focusedBorder: InputBorder.none,
+                        filled: false,
+                        isDense: true,
+                        contentPadding: EdgeInsets.zero,
+                      ),
                     ),
                   ),
-                  Text(
-                    'per ${formatJumlah(bahan.jumlahBeli)} ${bahan.satuanBeli}'
-                    '${bahan.namaKemasan == null ? '' : ' (${bahan.namaKemasan})'}',
-                    style: abu,
-                  ),
-                  Text(
-                    berubah
-                        ? 'sebelumnya ${formatRupiah(bahan.hargaBeli)}'
-                        : 'diperbarui ${formatTanggalRelatif(bahan.diperbaruiPada)}',
-                    style: abu,
-                  ),
-                ],
-              ),
-            ),
-            const SizedBox(width: 12),
-            SizedBox(
-              width: 150,
-              child: TextField(
-                controller: kontrol,
-                keyboardType: TextInputType.number,
-                inputFormatters: [RupiahInputFormatter()],
-                textAlign: TextAlign.end,
-                decoration: InputDecoration(
-                  prefixText: 'Rp ',
-                  isDense: true,
-                  errorText: kosong ? 'Isi harga' : null,
                 ),
-              ),
+              ],
             ),
-          ],
-        ),
+          ),
+        ],
       ),
     );
   }
 }
 
+/// Bar bawah gelap: "N harga berubah · M resep ikut terdampak" + Simpan dan cek.
 class _PanelSimpan extends StatelessWidget {
   const _PanelSimpan({
     required this.jumlah,
+    required this.terdampak,
     required this.adaKosong,
     required this.menyimpan,
     required this.onSimpan,
   });
 
   final int jumlah;
+  final int? terdampak;
   final bool adaKosong;
   final bool menyimpan;
   final VoidCallback onSimpan;
 
   @override
   Widget build(BuildContext context) {
-    final tema = Theme.of(context);
-    return Material(
-      color: tema.colorScheme.surfaceContainer,
-      child: SafeArea(
-        top: false,
-        child: Padding(
-          padding: const EdgeInsets.fromLTRB(16, 10, 16, 12),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (adaKosong)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 8),
-                  child: Text(
-                    'Ada harga yang kosong. Isi dulu sebelum menyimpan.',
-                    style: TextStyle(color: tema.colorScheme.error),
+    final aktif = jumlah > 0 && !adaKosong && !menyimpan;
+    final String? keterangan = adaKosong
+        ? 'Ada harga yang kosong. Isi dulu sebelum menyimpan.'
+        : jumlah == 0
+        ? null
+        : terdampak == null
+        ? null
+        : terdampak == 0
+        ? 'Tidak ada resep yang terdampak'
+        : '$terdampak resep ikut terdampak';
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+      child: Container(
+        padding: const EdgeInsets.fromLTRB(18, 8, 8, 8),
+        decoration: BoxDecoration(
+          color: AppColors.ink,
+          borderRadius: BorderRadius.circular(22),
+        ),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    jumlah == 0
+                        ? 'Belum ada harga yang diubah'
+                        : '$jumlah harga berubah',
+                    style: gayaTeks(
+                      weight: FontWeight.w700,
+                      color: Colors.white,
+                    ),
                   ),
-                ),
-              FilledButton(
-                onPressed: jumlah == 0 || adaKosong || menyimpan
-                    ? null
-                    : onSimpan,
-                child: Text(
-                  menyimpan
-                      ? 'Menyimpan…'
-                      : jumlah == 0
-                      ? 'Belum ada harga yang diubah'
-                      : 'Simpan $jumlah perubahan harga',
+                  if (keterangan != null)
+                    Text(
+                      keterangan,
+                      style: gayaTeks(
+                        size: 12,
+                        color: adaKosong
+                            ? AppColors.rugiOnInk
+                            : AppColors.onInkMuted,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Tekan(
+              label: 'Simpan dan cek',
+              onTap: aktif ? onSimpan : null,
+              child: AnimatedOpacity(
+                duration: AppMotion.of(context, AppMotion.fast),
+                opacity: aktif || menyimpan ? 1 : 0.4,
+                child: Container(
+                  height: 50,
+                  padding: const EdgeInsets.symmetric(horizontal: 18),
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    color: AppColors.lime,
+                    borderRadius: BorderRadius.circular(16),
+                  ),
+                  child: menyimpan
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(
+                            strokeWidth: 2,
+                            color: AppColors.ink,
+                          ),
+                        )
+                      : Text(
+                          'Simpan dan cek',
+                          style: gayaTeks(weight: FontWeight.w700),
+                        ),
                 ),
               ),
-            ],
-          ),
+            ),
+          ],
         ),
       ),
     );
@@ -295,7 +528,6 @@ class _HasilUpdate extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tema = Theme.of(context);
     final statusBerubah = [
       for (final r in hasil.resep)
         if (r.statusBerubah) r,
@@ -304,44 +536,97 @@ class _HasilUpdate extends StatelessWidget {
       for (final r in hasil.resep)
         if (!r.statusBerubah) r,
     ];
-    return Scaffold(
-      appBar: AppBar(
-        title: const Text('Harga diperbarui'),
-        automaticallyImplyLeading: false,
+    Widget judul(String teks) => Padding(
+      padding: const EdgeInsets.fromLTRB(0, 20, 0, 8),
+      child: Semantics(
+        header: true,
+        child: Text(teks, style: gayaJudul(size: 17)),
       ),
-      body: ListView(
-        padding: const EdgeInsets.fromLTRB(16, 8, 16, 24),
-        children: [
-          Icon(Icons.check_circle, size: 56, color: tema.colorScheme.primary),
-          const SizedBox(height: 8),
-          Text(
-            '${hasil.jumlahDiubah} harga bahan disimpan',
-            textAlign: TextAlign.center,
-            style: tema.textTheme.titleLarge?.copyWith(
-              fontWeight: FontWeight.w700,
-            ),
+    );
+    return Scaffold(
+      backgroundColor: AppColors.page,
+      body: PatternBackground(
+        lingkaranAtas: TileWarna.lime.latar,
+        lingkaranBawah: TileWarna.biru.latar,
+        ikon: const [LucideIcons.circleCheck],
+        child: SafeArea(
+          child: Column(
+            children: [
+              Expanded(
+                child: ListView(
+                  padding: const EdgeInsets.fromLTRB(20, 32, 20, 16),
+                  children: [
+                    Center(
+                      child: Container(
+                        width: 64,
+                        height: 64,
+                        decoration: BoxDecoration(
+                          color: AppColors.lime,
+                          borderRadius: BorderRadius.circular(22),
+                        ),
+                        child: const Icon(
+                          LucideIcons.check,
+                          size: 32,
+                          color: AppColors.ink,
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    Text(
+                      '${hasil.jumlahDiubah} harga bahan disimpan',
+                      textAlign: TextAlign.center,
+                      style: gayaJudul(size: 22),
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      hasil.resep.isEmpty
+                          ? 'Tidak ada resep yang HPP-nya berubah.'
+                          : '${hasil.resep.length} resep ikut berubah HPP-nya.',
+                      textAlign: TextAlign.center,
+                      style: gayaTeks(size: 14, color: AppColors.muted),
+                    ),
+                    if (statusBerubah.isNotEmpty) ...[
+                      judul('Status resep berubah'),
+                      for (final r in statusBerubah) ...[
+                        _KartuDampak(r),
+                        const SizedBox(height: 8),
+                      ],
+                    ],
+                    if (hppSaja.isNotEmpty) ...[
+                      judul('HPP ikut berubah'),
+                      for (final r in hppSaja) ...[
+                        _KartuDampak(r),
+                        const SizedBox(height: 8),
+                      ],
+                    ],
+                  ],
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 4, 20, 16),
+                child: Tekan(
+                  label: 'Selesai',
+                  onTap: () => context.pop(),
+                  child: Container(
+                    height: 58,
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                      color: AppColors.ink,
+                      borderRadius: BorderRadius.circular(20),
+                    ),
+                    child: Text(
+                      'Selesai',
+                      style: gayaTeks(
+                        weight: FontWeight.w700,
+                        color: Colors.white,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ),
-          const SizedBox(height: 4),
-          Text(
-            hasil.resep.isEmpty
-                ? 'Tidak ada resep yang HPP-nya berubah.'
-                : '${hasil.resep.length} resep ikut berubah HPP-nya.',
-            textAlign: TextAlign.center,
-          ),
-          if (statusBerubah.isNotEmpty) ...[
-            const JudulBagian('Status resep berubah'),
-            for (final r in statusBerubah) _KartuDampak(r),
-          ],
-          if (hppSaja.isNotEmpty) ...[
-            const JudulBagian('HPP ikut berubah'),
-            for (final r in hppSaja) _KartuDampak(r),
-          ],
-          const SizedBox(height: 24),
-          FilledButton(
-            onPressed: () => context.pop(),
-            child: const Text('Selesai'),
-          ),
-        ],
+        ),
       ),
     );
   }
@@ -354,31 +639,50 @@ class _KartuDampak extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final tema = Theme.of(context);
+    final (ikon, warna) = ikonKategori(d.kategori);
     final margin = d.marginBaru == null
         ? ''
         : ' · margin ${formatPersen(d.marginBaru!)}';
-    return Card(
-      child: ListTile(
-        title: Text(d.nama),
-        subtitle: Text(
-          'HPP ${formatRupiah(d.hppLama)} → ${formatRupiah(d.hppBaru)}$margin',
+    return Tekan(
+      label: d.nama,
+      onTap: () => context.push('/resep/${d.resepId}'),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+        decoration: BoxDecoration(
+          color: AppColors.card,
+          borderRadius: BorderRadius.circular(20),
         ),
-        trailing: d.statusBerubah
-            ? Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                crossAxisAlignment: CrossAxisAlignment.end,
+        child: Row(
+          children: [
+            IconTile(ikon: ikon, warna: warna, ukuran: 40),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
+                  Text(d.nama, style: gayaTeks(weight: FontWeight.w700)),
+                  Text(
+                    'HPP ${formatRupiah(d.hppLama)} → ${formatRupiah(d.hppBaru)}$margin',
+                    style: gayaTeks(size: 12, color: AppColors.muted),
+                  ),
+                ],
+              ),
+            ),
+            const SizedBox(width: 8),
+            Column(
+              crossAxisAlignment: CrossAxisAlignment.end,
+              children: [
+                if (d.statusBerubah)
                   Text(
                     'dulu ${d.statusLama.label.toLowerCase()}',
-                    style: tema.textTheme.bodySmall,
+                    style: gayaTeks(size: 11, color: AppColors.muted),
                   ),
-                  const SizedBox(height: 2),
-                  ChipStatus(d.statusBaru),
-                ],
-              )
-            : ChipStatus(d.statusBaru),
-        onTap: () => context.push('/resep/${d.resepId}'),
+                const SizedBox(height: 2),
+                LabelStatus(d.statusBaru),
+              ],
+            ),
+          ],
+        ),
       ),
     );
   }

@@ -310,12 +310,19 @@ void main() {
     await tester.enterText(find.widgetWithText(TextField, '80.000'), '100000');
     await tester.pump();
     expect(find.text('100.000'), findsOneWidget);
-    expect(find.text('sebelumnya Rp80.000'), findsOneWidget);
+    expect(find.textContaining('dulu Rp80.000'), findsOneWidget);
+    expect(find.text('1 harga berubah'), findsOneWidget);
+    // Pratinjau dampak dihitung server setelah berhenti mengetik.
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pumpAndSettle();
+    expect(find.text('1 resep ikut terdampak'), findsOneWidget);
+    final pratinjau = server.masuk.singleWhere((r) => r.method == 'POST');
+    expect(jsonDecode(pratinjau.body)['pratinjau'], isTrue);
 
-    await tester.tap(find.text('Simpan 1 perubahan harga'));
+    await tester.tap(find.text('Simpan dan cek'));
     await tester.pumpAndSettle();
 
-    final kirim = server.masuk.singleWhere((r) => r.method == 'POST');
+    final kirim = server.masuk.lastWhere((r) => r.method == 'POST');
     expect(jsonDecode(kirim.body), {
       'perubahan': [
         {'bahan_id': 2, 'harga_beli': 100000},
@@ -325,7 +332,7 @@ void main() {
     expect(find.text('Status resep berubah'), findsOneWidget);
     expect(find.text('HPP Rp18.200 → Rp19.450 · margin 36,2%'), findsOneWidget);
     expect(find.text('dulu aman'), findsOneWidget);
-    expect(find.text('TIPIS'), findsOneWidget);
+    expect(find.text('Tipis'), findsOneWidget);
   });
 
   testWidgets('harga kosong tidak bisa disimpan', (tester) async {
@@ -336,7 +343,7 @@ void main() {
     await tester.pumpAndSettle();
     await tester.enterText(find.widgetWithText(TextField, '80.000'), '');
     await tester.pump();
-    expect(find.text('Isi harga'), findsOneWidget);
+    expect(find.textContaining('Isi harga'), findsOneWidget);
     expect(
       find.text('Ada harga yang kosong. Isi dulu sebelum menyimpan.'),
       findsOneWidget,

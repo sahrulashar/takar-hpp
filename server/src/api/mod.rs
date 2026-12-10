@@ -151,6 +151,7 @@ pub fn router(state: StateApp) -> Router {
         .route("/resep/{id}/pdf", get(kartu_pdf::kartu))
         .route("/simulasi", get(fase5::simulasi))
         .route("/hitung/hpp-draf", post(kalkulasi::hpp_draf))
+        .route("/hitung/biaya-bahan", post(kalkulasi::biaya_bahan))
         .route(
             "/cadangan",
             get(cadangan::ekspor)

@@ -59,6 +59,12 @@ class TakarRepo {
   );
 
   /// HPP resep yang sedang diedit, tanpa menyimpan.
+  /// Biaya per gram/ml/butir untuk isian form bahan, tanpa menyimpan.
+  Future<BiayaBahan> biayaBahan(InputBahan input) async => BiayaBahan.fromJson(
+    await _api.post('/hitung/biaya-bahan', input.toJson())
+        as Map<String, dynamic>,
+  );
+
   Future<RincianHpp> hppDraf(int? resepId, InputResep input) async =>
       RincianHpp.fromJson(
         await _api.post('/hitung/hpp-draf', {
@@ -106,9 +112,13 @@ class TakarRepo {
       Dashboard.fromJson(await _api.get('/dashboard') as Map<String, dynamic>);
 
   /// Simpan banyak harga bahan sekaligus. [perubahan]: id bahan → harga beli baru.
-  Future<HasilHargaMassal> updateHargaMassal(Map<int, int> perubahan) async =>
-      HasilHargaMassal.fromJson(
+  /// Dengan [pratinjau], server hanya menghitung dampaknya (tidak menyimpan).
+  Future<HasilHargaMassal> updateHargaMassal(
+    Map<int, int> perubahan, {
+    bool pratinjau = false,
+  }) async => HasilHargaMassal.fromJson(
         await _api.post('/bahan/harga-massal', {
+          if (pratinjau) 'pratinjau': true,
           'perubahan': [
             for (final e in perubahan.entries)
               {'bahan_id': e.key, 'harga_beli': e.value},

@@ -46,6 +46,11 @@ pub fn ke_rupiah(nilai: Decimal) -> Hasil<i64> {
 }
 
 /// `Decimal` persen → `f64` 2 desimal untuk Flutter (mis. 59.67).
+/// Dibulatkan 2 desimal untuk tampilan (mis. biaya per gram Rp44,44).
+pub fn ke_desimal2(nilai: Decimal) -> f64 {
+    ke_persen(nilai)
+}
+
 pub fn ke_persen(nilai: Decimal) -> f64 {
     nilai
         .round_dp_with_strategy(2, RoundingStrategy::MidpointAwayFromZero)

@@ -413,6 +413,22 @@ async fn update_harga_massal_dan_dashboard(pool: MySqlPool) {
     assert_eq!(d["margin_rata_rata_persen"], 40.33);
     assert_eq!(d["contoh_margin"], json!([40.33]));
 
+    // Pratinjau: dampaknya dihitung, tapi tidak ada yang tersimpan
+    let (status, p) = kirim(
+        &app,
+        "POST",
+        "/api/bahan/harga-massal",
+        Some(json!({ "pratinjau": true, "perubahan": [
+            { "bahan_id": ids[1], "harga_beli": 100000 }
+        ] })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{p}");
+    assert_eq!(p["resep"][0]["hpp_baru"], 19_450);
+    let (_, d) = kirim(&app, "GET", "/api/dashboard", None).await;
+    assert_eq!(d["jumlah_tipis"], 0);
+    assert_eq!(d["bahan_naik"], json!([]));
+
     // Tes simulasi 7.8, tapi sungguhan: mentega 80.000 → 100.000, telur tetap
     let (status, h) = kirim(
         &app,
@@ -1695,4 +1711,34 @@ async fn web_admin_disajikan_dengan_csp_ketat(pool: MySqlPool) {
         .await
         .unwrap();
     assert_eq!(resp.status(), StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test]
+async fn biaya_bahan_per_satuan_untuk_form(pool: MySqlPool) {
+    let app = siapkan(pool).await;
+    let bahan = |harga: i64, jumlah: f64, satuan: &str, susut: f64| {
+        json!({
+            "nama": "", "kategori": "Bumbu", "harga_beli": harga,
+            "jumlah_beli": jumlah, "satuan_beli": satuan, "susut_persen": susut
+        })
+    };
+    // Cabai Rp40.000 / 1 kg, susut 10% → Rp44,44 per gram yang terpakai
+    let (status, b) =
+        kirim(&app, "POST", "/api/hitung/biaya-bahan", Some(bahan(40_000, 1.0, "kg", 10.0))).await;
+    assert_eq!(status, StatusCode::OK, "{b}");
+    assert_eq!(b["biaya_per_satuan"], 44.44);
+    assert_eq!(b["satuan"], "gram");
+
+    let (_, b) =
+        kirim(&app, "POST", "/api/hitung/biaya-bahan", Some(bahan(36_000, 2.0, "L", 0.0))).await;
+    assert_eq!((b["biaya_per_satuan"].as_f64(), b["satuan"].as_str()), (Some(18.0), Some("ml")));
+
+    let (_, b) =
+        kirim(&app, "POST", "/api/hitung/biaya-bahan", Some(bahan(30_000, 15.0, "butir", 0.0))).await;
+    assert_eq!((b["biaya_per_satuan"].as_f64(), b["satuan"].as_str()), (Some(2000.0), Some("butir")));
+
+    // Susut di luar 0–90% ditolak
+    let (status, _) =
+        kirim(&app, "POST", "/api/hitung/biaya-bahan", Some(bahan(10_000, 1.0, "kg", 95.0))).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
 }

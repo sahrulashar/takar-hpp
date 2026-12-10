@@ -142,10 +142,10 @@ void main() {
     expect(find.text('1 resep ikut terdampak'), findsOneWidget);
     expect(find.text('Nastar'), findsOneWidget);
     expect(
-      find.text('HPP Rp18.200 → Rp19.200', findRichText: true),
+      find.text('Rp18.200 → Rp19.200', findRichText: true),
       findsOneWidget,
     );
-    expect(find.text('40,3% → 37,1%'), findsOneWidget);
+    expect(find.text('40% → 37%'), findsOneWidget);
     expect(find.text('Tipis'), findsOneWidget);
     expect(server.masuk.last.url.queryParameters['persen'], '20.0');
 

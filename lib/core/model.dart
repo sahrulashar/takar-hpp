@@ -154,6 +154,22 @@ class Bahan {
   final DateTime diperbaruiPada;
 }
 
+/// Biaya per satuan dasar untuk isian form bahan (`POST /hitung/biaya-bahan`).
+class BiayaBahan {
+  const BiayaBahan({required this.biayaPerSatuan, required this.satuan});
+
+  factory BiayaBahan.fromJson(Map<String, dynamic> j) => BiayaBahan(
+    biayaPerSatuan: (j['biaya_per_satuan'] as num).toDouble(),
+    satuan: j['satuan'] as String,
+  );
+
+  /// Rupiah per [satuan], sudah dibulatkan server (hanya untuk tampilan).
+  final double biayaPerSatuan;
+
+  /// "gram", "ml", atau satuan hitungan seperti "butir".
+  final String satuan;
+}
+
 /// Isian form bahan yang dikirim ke server.
 class InputBahan {
   const InputBahan({
