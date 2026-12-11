@@ -110,15 +110,16 @@ DATA_UPLOAD_MAX_MEMORY_SIZE = 256 * 1024
 # Sesi halaman kelola berakhir setelah 12 jam.
 SESSION_COOKIE_AGE = 12 * 60 * 60
 
-# Semua skrip, gaya, dan huruf disajikan dari situs ini sendiri (tanpa CDN).
+# Semua skrip, gaya, dan huruf disajikan dari situs ini sendiri (tanpa CDN), kecuali
+# Cloudflare Web Analytics yang disisipkan Cloudflare sendiri ke halaman.
 # 'unsafe-inline' hanya untuk atribut style (dipakai halaman /kelola/ bawaan Django).
 SECURE_CSP = {
     "default-src": [CSP.SELF],
-    "script-src": [CSP.SELF],
+    "script-src": [CSP.SELF, "https://static.cloudflareinsights.com"],
     "style-src": [CSP.SELF, CSP.UNSAFE_INLINE],
     "img-src": [CSP.SELF, "data:"],
     "font-src": [CSP.SELF],
-    "connect-src": [CSP.SELF],
+    "connect-src": [CSP.SELF, "https://cloudflareinsights.com"],
     "object-src": [CSP.NONE],
     "base-uri": [CSP.SELF],
     "form-action": [CSP.SELF],
