@@ -10,15 +10,11 @@ from django.shortcuts import render
 from django.views.decorators.csrf import ensure_csrf_cookie
 from django.views.decorators.http import require_GET, require_POST
 
+from situs.keamanan import ip_pengunjung
+
 from .models import Pendaftar
 
 BATAS_PER_JAM = 5
-
-
-def _ip(request):
-    # Di belakang Cloudflare Tunnel IP asli ada di CF-Connecting-IP; tanpa tunnel
-    # (pengembangan) header itu tidak ada dan REMOTE_ADDR yang dipakai.
-    return request.headers.get("CF-Connecting-IP") or request.META.get("REMOTE_ADDR", "")
 
 
 def _galat(pesan, status=400):
@@ -49,7 +45,7 @@ def daftar(request):
     if str(data.get("situs") or "").strip():
         return JsonResponse({"ok": True, "pesan": "Terima kasih! Kami kabari saat Takar rilis."})
 
-    kunci = f"daftar:{_ip(request)}"
+    kunci = f"daftar:{ip_pengunjung(request)}"
     jumlah = cache.get(kunci, 0)
     if jumlah >= BATAS_PER_JAM:
         return _galat("Terlalu banyak percobaan. Coba lagi nanti.", 429)

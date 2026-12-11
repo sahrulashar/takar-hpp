@@ -6,6 +6,12 @@ from django.http import HttpResponse
 from .models import Pendaftar
 
 
+def sel_aman(nilai):
+    """Cegah CSV injection: isian yang diawali = + - @ dibaca Excel sebagai rumus."""
+    teks = str(nilai)
+    return "'" + teks if teks[:1] in ("=", "+", "-", "@", "\t", "\r") else teks
+
+
 @admin.register(Pendaftar)
 class PendaftarAdmin(admin.ModelAdmin):
     list_display = ("email", "nama_usaha", "jenis_usaha", "dibuat")
@@ -22,5 +28,5 @@ class PendaftarAdmin(admin.ModelAdmin):
         tulis = csv.writer(respon)
         tulis.writerow(["email", "nama usaha", "jenis usaha", "mendaftar pada"])
         for p in queryset:
-            tulis.writerow([p.email, p.nama_usaha, p.get_jenis_usaha_display(), p.dibuat.isoformat()])
+            tulis.writerow([sel_aman(p.email), sel_aman(p.nama_usaha), p.get_jenis_usaha_display(), p.dibuat.isoformat()])
         return respon

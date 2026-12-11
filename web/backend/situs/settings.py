@@ -11,6 +11,8 @@ Semua yang berbeda antara komputer pengembang dan VPS dibaca dari environment:
 import os
 from pathlib import Path
 
+from django.utils.csp import CSP
+
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 DEBUG = os.environ.get("DJANGO_DEBUG") == "1"
@@ -33,6 +35,8 @@ INSTALLED_APPS = [
 
 MIDDLEWARE = [
     "django.middleware.security.SecurityMiddleware",
+    "django.middleware.csp.ContentSecurityPolicyMiddleware",
+    "situs.keamanan.KeamananTambahanMiddleware",
     "whitenoise.middleware.WhiteNoiseMiddleware",
     "django.contrib.sessions.middleware.SessionMiddleware",
     "django.middleware.common.CommonMiddleware",
@@ -100,6 +104,27 @@ STORAGES = {
 
 DEFAULT_AUTO_FIELD = "django.db.models.BigAutoField"
 
+# Formulir di situs ini kecil; tolak kiriman besar sebelum dibaca.
+DATA_UPLOAD_MAX_MEMORY_SIZE = 256 * 1024
+
+# Sesi halaman kelola berakhir setelah 12 jam.
+SESSION_COOKIE_AGE = 12 * 60 * 60
+
+# Semua skrip, gaya, dan huruf disajikan dari situs ini sendiri (tanpa CDN).
+# 'unsafe-inline' hanya untuk atribut style (dipakai halaman /kelola/ bawaan Django).
+SECURE_CSP = {
+    "default-src": [CSP.SELF],
+    "script-src": [CSP.SELF],
+    "style-src": [CSP.SELF, CSP.UNSAFE_INLINE],
+    "img-src": [CSP.SELF, "data:"],
+    "font-src": [CSP.SELF],
+    "connect-src": [CSP.SELF],
+    "object-src": [CSP.NONE],
+    "base-uri": [CSP.SELF],
+    "form-action": [CSP.SELF],
+    "frame-ancestors": [CSP.NONE],
+}
+
 CACHES = {"default": {"BACKEND": "django.core.cache.backends.locmem.LocMemCache"}}
 
 TAKAR_ALAMAT_APP = os.environ.get("TAKAR_ALAMAT_APP", "https://takar.sahrulashar.site").rstrip("/")
@@ -108,6 +133,14 @@ TAKAR_ALAMAT_APP = os.environ.get("TAKAR_ALAMAT_APP", "https://takar.sahrulashar
 # X-Forwarded-Proto. IP asli pengunjung ada di CF-Connecting-IP.
 if not DEBUG:
     SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
+    # http:// dialihkan ke https:// (kecuali cek kesehatan Docker dari dalam container).
+    SECURE_SSL_REDIRECT = True
+    SECURE_REDIRECT_EXEMPT = [r"^api/kesehatan$"]
+    # Browser hanya memakai HTTPS untuk alamat ini selama 1 tahun (subdomain lain tidak ikut).
+    SECURE_HSTS_SECONDS = 31536000
+    # includeSubDomains/preload sengaja tidak dipakai: sahrulashar.site juga dipakai
+    # proyek lain yang mungkin belum semuanya HTTPS.
+    SILENCED_SYSTEM_CHECKS = ["security.W005", "security.W021"]
     SESSION_COOKIE_SECURE = True
     CSRF_COOKIE_SECURE = True
     SECURE_CONTENT_TYPE_NOSNIFF = True

@@ -17,7 +17,7 @@ COPY backend/requirements.txt ./
 RUN pip install --no-cache-dir -r requirements.txt
 COPY backend/ ./
 COPY --from=frontend /app/dist /app/frontend/dist
-RUN DJANGO_SECRET_KEY=hanya-untuk-build python manage.py collectstatic --noinput \
+RUN DJANGO_SECRET_KEY=hanya-untuk-build python manage.py collectstatic --noinput --ignore index.html \
  && useradd --system --uid 10001 --no-create-home situs \
  && mkdir /data && chown situs /data
 USER situs

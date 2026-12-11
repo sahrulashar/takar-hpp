@@ -58,3 +58,43 @@ class DaftarTungguTest(TestCase):
         c = Client(enforce_csrf_checks=True)
         r = c.post("/api/daftar-tunggu", json.dumps({"email": "e@contoh.id"}), content_type="application/json")
         self.assertEqual(r.status_code, 403)
+
+
+class KeamananTest(TestCase):
+    def setUp(self):
+        cache.clear()
+
+    def test_csv_tidak_bisa_berisi_rumus(self):
+        from .admin import sel_aman
+
+        self.assertEqual(sel_aman("=HYPERLINK(\"http://jahat\")"), "'=HYPERLINK(\"http://jahat\")")
+        self.assertEqual(sel_aman("+62 812"), "'+62 812")
+        self.assertEqual(sel_aman("Geprek Ayu"), "Geprek Ayu")
+
+    def test_unduh_csv_dari_kelola(self):
+        from django.contrib.auth.models import User
+
+        User.objects.create_superuser("pengelola", "p@contoh.id", "sandi-panjang-sekali-123")
+        p = Pendaftar.objects.create(email="x@contoh.id", nama_usaha="=1+1")
+        self.client.force_login(User.objects.get())
+        r = self.client.post(
+            "/kelola/daftar_tunggu/pendaftar/",
+            {"action": "unduh_csv", "_selected_action": [p.pk]},
+        )
+        self.assertEqual(r.status_code, 200)
+        self.assertIn("'=1+1", r.content.decode("utf-8-sig"))
+
+    def test_batas_login_kelola(self):
+        for _ in range(10):
+            r = self.client.post("/kelola/login/", {"username": "a", "password": "b"}, REMOTE_ADDR="9.9.9.9")
+            self.assertEqual(r.status_code, 200)
+        r = self.client.post("/kelola/login/", {"username": "a", "password": "b"}, REMOTE_ADDR="9.9.9.9")
+        self.assertEqual(r.status_code, 429)
+        r = self.client.post("/kelola/login/", {"username": "a", "password": "b"}, REMOTE_ADDR="8.8.8.8")
+        self.assertEqual(r.status_code, 200)
+
+    def test_header_keamanan(self):
+        r = self.client.get("/api/kesehatan")
+        self.assertIn("default-src 'self'", r["Content-Security-Policy"])
+        self.assertIn("frame-ancestors 'none'", r["Content-Security-Policy"])
+        self.assertIn("camera=()", r["Permissions-Policy"])
