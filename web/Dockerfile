@@ -25,4 +25,4 @@ EXPOSE 8000
 HEALTHCHECK --interval=30s --timeout=5s \
   CMD python -c "import urllib.request; urllib.request.urlopen('http://localhost:8000/api/kesehatan', timeout=4)"
 # Satu proses (beberapa thread): batas kiriman formulir per IP disimpan di memori proses.
-CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn situs.wsgi -b 0.0.0.0:8000 --workers 1 --threads 4 --access-logfile -"]
+CMD ["sh", "-c", "python manage.py migrate --noinput && exec gunicorn situs.wsgi -b 0.0.0.0:8000 --workers 1 --threads 4 --no-control-socket --access-logfile -"]
