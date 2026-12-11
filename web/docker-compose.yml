@@ -1,0 +1,30 @@
+# Landing page Takar di VPS, di belakang Cloudflare Tunnel yang sama dengan server Takar.
+# Container cloudflared harus tersambung ke jaringan takar_tunnel (lihat README.md).
+name: takar-web
+
+services:
+  web:
+    build: .
+    restart: unless-stopped
+    environment:
+      DJANGO_SECRET_KEY: ${DJANGO_SECRET_KEY:?isi DJANGO_SECRET_KEY di .env}
+      DJANGO_ALLOWED_HOSTS: ${WEB_DOMAIN:?isi WEB_DOMAIN di .env},localhost
+      TAKAR_ALAMAT_APP: ${TAKAR_ALAMAT_APP:-https://takar.sahrulashar.site}
+    volumes:
+      - web-data:/data
+    read_only: true
+    tmpfs: [/tmp]
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    networks:
+      tunnel:
+        aliases: [takar-web]
+
+networks:
+  tunnel:
+    name: takar_tunnel
+    external: true
+
+volumes:
+  # Database SQLite daftar tunggu & akun /kelola.
+  web-data:
